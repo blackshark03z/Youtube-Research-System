@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 - Phase 5 Market Discovery and Competitor Dataset
+
+- Migrated full Market Scanner and Competitor Dataset Tool v1.1.2 business behavior.
+- Added unified Market Scan and Dataset Build commands with frozen-schema outputs.
+- Reused Topic Scan and Video Probe internally without changing their standalone contracts.
+- Added multi-channel identity, asset references, snapshots, resume validation, wrappers, and source-backed parity tests.
+- Corrected broad ignore rules that omitted required Shared Core source packages from clean checkouts.
+
 ## 0.2.0 - Phase 4 Topic Scan and Video Probe
 
 - Migrated Topic Scan and Video Probe into their owned Research System modules.

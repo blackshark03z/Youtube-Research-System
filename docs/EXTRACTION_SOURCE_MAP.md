@@ -1,5 +1,14 @@
 # Extraction Source Map
 
+## Phase 5 Canonical Roots
+
+- Market Scanner:
+  `../canonical_audit_20260717_1918/research_system_sources/extracted_components/phase1_youtube_market_scanner_v1-source-snapshot-20260717-185441/phase1_youtube_market_scanner_v1`
+- Competitor Dataset Tool v1.1.2:
+  `../canonical_audit_20260717_1918/research_system_sources/extracted_components/source_snapshot_v1.1.2`
+
+Both roots came from the attached canonical outer bundle and remained read-only. No ZIP from Downloads, prior `work/`, or prior `outputs/` was used as canonical source.
+
 Status: `PHASE 3 PROVENANCE`
 
 Canonical snapshots were read-only. No source file below was modified.

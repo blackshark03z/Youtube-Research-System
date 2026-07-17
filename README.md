@@ -1,8 +1,8 @@
 # Research System
 
-This repository contains the Research System Shared Core and Phase 4 Topic Scan / Video Probe migrations.
+This repository contains the Research System Shared Core and Phase 5 Market Discovery / Competitor Research migrations.
 
-Topic Scan and Video Probe are ready. The rest of Market Discovery, Competitor Research, Topic Decision, Content Development, and Production Handoff remains not migrated.
+Topic Scan, Market Scan, Video Probe, and Dataset Build are ready. Topic Decision, Content Development, and Production Handoff remain not migrated.
 
 ## Run
 
@@ -10,7 +10,9 @@ Topic Scan and Video Probe are ready. The rest of Market Discovery, Competitor R
 python -m research_system --version
 python -m research_system status
 python -m research_system discover topic-scan --help
+python -m research_system discover market-scan --help
 python -m research_system competitor video-probe --help
+python -m research_system competitor dataset-build --help
 ```
 
 ## Test suites
@@ -21,7 +23,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_slow_tests.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\run_all_tests.ps1
 ```
 
-All default tests are offline. No API key is required. Live Phase 4 acceptance is conditional.
+All default tests are offline. No API key is required. Live Phase 5 acceptance is conditional.
 
 ## Configuration
 

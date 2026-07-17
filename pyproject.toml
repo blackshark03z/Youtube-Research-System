@@ -4,13 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "research-system"
-version = "0.2.0"
-description = "Unified Research System with topic scan and competitor video probe."
+version = "0.3.0"
+description = "Unified Research System market discovery and competitor research tools."
 requires-python = ">=3.11"
 dependencies = ["jsonschema>=4.18,<5"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+legacy = ["PyYAML>=6,<7"]
 
 [project.scripts]
 research-system = "research_system.__main__:main"

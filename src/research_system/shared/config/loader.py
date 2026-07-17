@@ -18,7 +18,7 @@ class Config:
     retry_backoff_seconds: float = 2.0
     cache_dir: Path | None = Path("cache/youtube")
     cache_enabled: bool = True
-    user_agent: str = "research-system/0.2.0"
+    user_agent: str = "research-system/0.3.0"
 
     def redacted(self) -> dict[str, object]:
         return {
@@ -89,7 +89,7 @@ def load_config(*, explicit: Mapping[str, object] | None = None, env: Mapping[st
         retry_backoff_seconds=float(_value(explicit, env, file_values, "retry_backoff_seconds", "RESEARCH_SYSTEM_RETRY_BACKOFF_SECONDS", 2.0)),
         cache_dir=cache_dir,
         cache_enabled=_as_bool(_value(explicit, env, file_values, "cache_enabled", "RESEARCH_SYSTEM_CACHE_ENABLED", True), "cache_enabled"),
-        user_agent=str(_value(explicit, env, file_values, "user_agent", "RESEARCH_SYSTEM_USER_AGENT", "research-system/0.2.0")),
+        user_agent=str(_value(explicit, env, file_values, "user_agent", "RESEARCH_SYSTEM_USER_AGENT", "research-system/0.3.0")),
     )
     if config.api_timeout_seconds == 0:
         raise ConfigError("api_timeout_seconds must be greater than zero")

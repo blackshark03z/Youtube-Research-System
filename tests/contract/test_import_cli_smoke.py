@@ -19,8 +19,10 @@ class ImportCliSmokeTests(unittest.TestCase):
             "research_system.shared.youtube_api",
             "research_system.discovery",
             "research_system.discovery.topic_scan",
+            "research_system.discovery.market_scan",
             "research_system.competitor_research",
             "research_system.competitor_research.video_probe",
+            "research_system.competitor_research.dataset",
             "research_system.topic_decision",
             "research_system.content_development",
             "research_system.production_handoff",
@@ -33,7 +35,7 @@ class ImportCliSmokeTests(unittest.TestCase):
         env = dict(os.environ)
         env["PYTHONPATH"] = str(ROOT / "src")
         result = subprocess.run([sys.executable, "-m", "research_system", "--version"], cwd=ROOT, env=env, capture_output=True, text=True, check=True)
-        self.assertEqual("0.2.0", result.stdout.strip())
+        self.assertEqual("0.3.0", result.stdout.strip())
 
     def test_03_status_entry_point(self):
         env = dict(os.environ)
@@ -43,7 +45,8 @@ class ImportCliSmokeTests(unittest.TestCase):
         self.assertEqual("READY", payload["shared_core_readiness"])
         self.assertEqual("READY", payload["modules"]["market_discovery"]["topic_scan"])
         self.assertEqual("READY", payload["modules"]["competitor_research"]["video_probe"])
-        self.assertEqual("NOT_MIGRATED", payload["modules"]["market_discovery"]["remaining"])
+        self.assertEqual("READY", payload["modules"]["market_discovery"]["market_scan"])
+        self.assertEqual("READY", payload["modules"]["competitor_research"]["dataset_build"])
         self.assertEqual("NOT_MIGRATED", payload["modules"]["production_handoff"])
 
     def test_04_phase4_cli_help(self):

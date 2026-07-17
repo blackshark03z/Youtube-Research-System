@@ -1,5 +1,16 @@
 # Compatibility Status
 
+## Phase 5
+
+| Component | Unified CLI | Legacy wrapper | Canonical schema | Offline parity |
+|---|---|---|---|---|
+| Market Scanner | READY | READY | PASS | PASS |
+| Competitor Dataset v1.1.2 | READY | READY | PASS | PASS |
+| Topic Scan | READY | READY | PASS | unchanged |
+| Video Probe | READY | READY | PASS | unchanged |
+
+Wrapper warnings are stderr-only. Unified mode uses Shared Core key pool and infrastructure. Legacy mode preserves output-oriented contracts. Live API acceptance remains conditional on runtime credentials.
+
 Status: `PHASE 4 PARTIAL BUSINESS MIGRATION READY`
 
 | Legacy surface | Target | Phase 3 status | Warning state |

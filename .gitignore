@@ -10,6 +10,10 @@ youtube_api_key.txt
 youtube_oauth_client.json
 secrets/
 cache/
+!src/research_system/shared/secrets/
+!src/research_system/shared/secrets/*.py
+!src/research_system/shared/cache/
+!src/research_system/shared/cache/*.py
 logs/
 *.log
 *.jsonl

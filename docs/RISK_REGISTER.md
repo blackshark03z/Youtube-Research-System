@@ -1,5 +1,19 @@
 # Risk Register
 
+## Phase 5 Additions
+
+| Risk | State | Mitigation |
+|---|---|---|
+| Operator workspace and public competitor IDs are conflated | MITIGATED | explicit `channel_id`, `youtube_channel_id`, and stable `competitor_id` bridge |
+| Resume crosses run/channel parameters | MITIGATED | version/schema/target/parameter resume identity |
+| Missing asset removes video record | MITIGATED | portable thumbnail reference and explicit transcript status |
+| Full-tool policy duplicates Phase 4 services | MITIGATED | Topic Scan and Video Probe invoked internally |
+| Legacy YAML ambiguity | OPEN/CONTROLLED | wrapper-only adapter; unknown keys are not canonical state |
+| No runtime API key for live acceptance | ACCEPTED | report `SKIPPED_NO_API_KEY`; offline acceptance remains authoritative |
+| Source license for public release is unresolved | OPEN | internal use only; no public release |
+| Historical Phase 4 tag omitted ignored Shared Core source packages | MITIGATED IN PHASE 5 | Phase 5 tracks packages; historical rollback rehearsal overlays them before tests |
+| Windows `core.autocrlf` changes checksum-sensitive schema bytes in a clean worktree | MITIGATED | rollback rehearsal checks out `schemas` and `examples` with `core.autocrlf=false` |
+
 | ID | Risk | State | Control |
 |---|---|---|---|
 | P4-R1 | Legacy behavior drifts during extraction | Closed | Exact offline file/stdout parity against canonical scripts |

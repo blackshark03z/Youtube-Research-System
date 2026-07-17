@@ -1,5 +1,25 @@
 # CLI Guide
 
+## Phase 5 Commands
+
+```text
+python -m research_system discover market-scan --query "roman history" --output-dir outputs/market
+python -m research_system competitor dataset-build --channel @channel --output-dir outputs/dataset
+```
+
+Market Scan also accepts `--queries-file`, deterministic `--anchor-time`, date/language/country filters, and `--legacy-output`.
+
+Dataset Build accepts repeated `--channel`, `--channel-list`, `--topic-scan-csv`, collection limits, transcript/thumbnail toggles, `--operator-channel-id`, `--resume`, deterministic `--anchor-time`, and `--legacy-output`. Both Phase 5 commands accept `--domain-profile` as a frozen JSON reference; they do not implement domain methodology.
+
+Existing Phase 4 commands remain:
+
+```text
+python -m research_system discover topic-scan --query "roman history"
+python -m research_system competitor video-probe --video-id VIDEO_ID
+```
+
+Use `python -m research_system status` for readiness. API keys come from Shared Core explicit/env/config/legacy resolution and are never written to artifacts.
+
 From an editable install, run:
 
 ```text
