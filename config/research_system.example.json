@@ -4,6 +4,6 @@
   "retry_backoff_seconds": 2.0,
   "cache_dir": "cache/youtube",
   "cache_enabled": true,
-  "user_agent": "research-system/0.3.0",
+  "user_agent": "research-system/0.5.0",
   "youtube_api_keys": []
 }

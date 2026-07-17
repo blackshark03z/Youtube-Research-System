@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import sys
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -25,7 +27,7 @@ FIXED_CLOCK = UtcClock(lambda: datetime(2026, 7, 17, 12, 0, 0, tzinfo=timezone.u
 
 
 def _repository_root() -> Path:
-    for candidate in (Path(__file__).resolve(), *Path(__file__).resolve().parents):
+    for candidate in (Path(__file__).resolve(), *Path(__file__).resolve().parents, Path(sys.prefix)):
         if (candidate / "examples/valid/topic_candidate.json").exists():
             return candidate
     raise FileNotFoundError("repository examples unavailable")
@@ -58,14 +60,24 @@ def run_offline_flow(
     channel_slug: str = "fixture_channel",
     channel_id: str = "channel_fixture",
     youtube_channel_id: str = "UCFIXTURE0001",
+    topic_candidate: dict[str, Any] | None = None,
+    upstream_references: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     root = Path(output_root).resolve()
     root.mkdir(parents=True, exist_ok=False)
     fixture_dir = root / "fixture_inputs"
     fixture_dir.mkdir()
     topic, channel, domain = _fixtures(channel_id)
-    market_fixture = {"fixture": True, "topic_candidate_id": topic["topic_candidate_id"], "source": "offline_market_discovery"}
-    competitor_fixture = {
+    if topic_candidate is not None:
+        topic = deepcopy(topic_candidate)
+        topic["channel_id"] = channel_id
+    references = upstream_references or {}
+    market_fixture = references.get("market_discovery") or {
+        "fixture": True,
+        "topic_candidate_id": topic["topic_candidate_id"],
+        "source": "offline_market_discovery",
+    }
+    competitor_fixture = references.get("competitor_research") or {
         "fixture": True,
         "competitor_id": "competitor_fixture",
         "video_id": "video_fixture_001",

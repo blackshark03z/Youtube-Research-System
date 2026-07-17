@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 - Phase 7 Internal Release Hardening
+
+- Added clean-install package resources and isolated Windows acceptance.
+- Added deterministic full Research flow, negative integrity scenarios, CLI acceptance, and conditional live smoke scripts.
+- Added whitelisted internal packaging, external ZIP checksum/manifest, operator documentation, and rollback verification.
+- Kept schemas, prompts, scoring, gates, package rules, workspaces, and handoff behavior unchanged.
+
 ## 0.4.0 - Phase 6 Research System Completion
 
 - Migrated Collector R4A3C workspace, workflow, prompt, parser, transaction, recovery, and compatibility UI behavior.

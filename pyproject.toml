@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "research-system"
-version = "0.4.0"
+version = "0.5.0"
 description = "Unified Research System from market discovery through production handoff."
 requires-python = ">=3.11"
 dependencies = ["jsonschema>=4.18,<5"]
@@ -18,6 +18,24 @@ research-system = "research_system.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+research_system = [
+    "content_development/prompts/assets/workflows/*.json",
+    "content_development/prompts/assets/workflows/*/*/*.json",
+    "content_development/prompts/assets/workflows/*/*/*/*.json",
+    "content_development/prompts/assets/workflows/*/*/*/*.md",
+]
+
+[tool.setuptools.data-files]
+"schemas" = ["schemas/catalog.json"]
+"schemas/1.0.0" = ["schemas/1.0.0/*.json"]
+"examples/valid" = ["examples/valid/*.json"]
+"examples/invalid" = ["examples/invalid/*.json"]
+"config" = ["config/*.json"]
+
+[tool.setuptools.exclude-package-data]
+research_system = ["content_development/prompts/assets/workflows/*/*/source_provenance.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

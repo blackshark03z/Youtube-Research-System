@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 
 def _find_repository(start: Path) -> Path:
-    for candidate in (start, *start.parents):
+    for candidate in (start, *start.parents, Path(sys.prefix)):
         if (candidate / "schemas" / "catalog.json").exists():
             return candidate
     raise FileNotFoundError("could not locate schemas/catalog.json")
@@ -79,4 +80,3 @@ class SchemaRegistry:
 
     def readiness(self) -> str:
         return "READY" if len(self._records) == 23 and not self.validate_catalog_integrity() else "NOT_READY"
-

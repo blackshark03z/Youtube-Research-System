@@ -1,37 +1,32 @@
-# Research System
+# RESEARCH
 
-This repository contains the complete internal Research System through Phase 6.
+RESEARCH is the internal operator system for moving from market evidence to a validated production handoff.
 
-Market Discovery, Competitor Research, Topic Decision, Content Development, and Production Handoff are ready.
+The operator workflow is: select a portfolio/channel, collect market and competitor evidence, record PRODUCE/HOLD/REJECT, create a content project, complete and validate the package, then export exactly:
 
-## Run
+- `content.md`
+- `publishing_package.md`
+- `production_handoff.json`
+
+## Start
 
 ```text
-python -m research_system --version
-python -m research_system status
-python -m research_system discover topic-scan --help
-python -m research_system discover market-scan --help
-python -m research_system competitor video-probe --help
-python -m research_system competitor dataset-build --help
-python -m research_system topic decide --help
-python -m research_system content project-create --help
-python -m research_system handoff export --help
+python -m venv .venv
+.venv\Scripts\python -m pip install .
+.venv\Scripts\python -m research_system status
 ```
 
-## Test suites
+See `docs/QUICKSTART.md`, `docs/OPERATOR_PLAYBOOK.md`, and `docs/CLI_REFERENCE.md`.
+
+## Validate
 
 ```text
-powershell -ExecutionPolicy Bypass -File .\scripts\run_fast_tests.ps1
-powershell -ExecutionPolicy Bypass -File .\scripts\run_slow_tests.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\run_all_tests.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\run_phase7_offline_acceptance.ps1
 ```
 
-All default tests and Phase 6 acceptance are offline. No API key or LLM provider is required.
+All default acceptance runs offline. Live YouTube checks run only when `YOUTUBE_API_KEY` or `YOUTUBE_API_KEYS` is supplied at runtime.
 
-## Configuration
+## Boundaries
 
-Key precedence is repeated explicit runtime arguments, `YOUTUBE_API_KEYS`, `YOUTUBE_API_KEY`, config JSON, then the ignored legacy key file in compatibility paths. No key is copied into this repository.
-
-## Scope boundary
-
-YouTube Auto remains an unchanged external Production System. Learning System, rendering, upload automation, database migration, and public release remain out of scope. The Collector UI is retained only as a compatibility entry point.
+This is an internal release. YouTube Auto remains an unchanged external Production System. Learning System, TTS, image generation, rendering, upload automation, analytics ingestion, and public publication are not included.
