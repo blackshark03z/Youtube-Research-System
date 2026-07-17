@@ -1,2 +1,5 @@
-"""Content Development boundary. Business implementation is not migrated in Phase 3."""
+"""Channel-scoped content workspace and package-first workflow."""
 
+from .service import finalize_content
+
+__all__ = ["finalize_content"]

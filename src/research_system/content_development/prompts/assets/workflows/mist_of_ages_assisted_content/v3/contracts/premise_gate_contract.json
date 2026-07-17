@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "contract_id": "premise_gate_contract",
+  "runtime_parser_id": "premise_gate_v1",
+  "prompt_file": "prompts/stage_00_premise_gate.md",
+  "authority_source": "MIST OF AGES - V3 ADDENDUM / 2. Stage 0 - Premise Gate / 3. Demand Anchor Rule",
+  "allowed_enums": {
+    "decision": [
+      "PASS",
+      "HOLD",
+      "REJECT"
+    ],
+    "hook_evidence_status": [
+      "VERIFIED",
+      "ATTRIBUTED",
+      "UNVERIFIED"
+    ]
+  },
+  "fields": {
+    "candidate_id": {
+      "type": "string",
+      "authority_source": "technical",
+      "adapter_classification": "metadata"
+    },
+    "premise": {
+      "type": "string",
+      "authority_source": "authoritative",
+      "authority_section": "Stage 0 - Premise Gate",
+      "adapter_classification": "content"
+    },
+    "premise_word_count": {
+      "type": "integer",
+      "authority_source": "technical",
+      "adapter_classification": "derived"
+    },
+    "human_consequence": {
+      "type": "string",
+      "authority_source": "authoritative",
+      "authority_section": "Stage 0 - Premise Gate",
+      "adapter_classification": "content"
+    },
+    "demand_anchor": {
+      "type": "string",
+      "authority_source": "authoritative",
+      "authority_section": "3. Demand Anchor Rule",
+      "adapter_classification": "content"
+    },
+    "title_keeps_anchor": {
+      "type": "boolean",
+      "authority_source": "authoritative",
+      "authority_section": "3. Demand Anchor Rule",
+      "adapter_classification": "derived"
+    },
+    "thumbnail_keeps_anchor": {
+      "type": "boolean",
+      "authority_source": "authoritative",
+      "authority_section": "3. Demand Anchor Rule",
+      "adapter_classification": "derived"
+    },
+    "replacement_anchor": {
+      "type": "string",
+      "authority_source": "authoritative",
+      "authority_section": "3. Demand Anchor Rule",
+      "adapter_classification": "content"
+    },
+    "why_replacement_anchor_is_stronger": {
+      "type": "string",
+      "authority_source": "authoritative",
+      "authority_section": "3. Demand Anchor Rule",
+      "adapter_classification": "content"
+    },
+    "gateway_requires_niche_proper_noun": {
+      "type": "boolean",
+      "authority_source": "authoritative",
+      "authority_section": "2. Stage 0 - Premise Gate",
+      "adapter_classification": "derived"
+    },
+    "one_image_conflict": {
+      "type": "boolean",
+      "authority_source": "authoritative",
+      "authority_section": "2. Stage 0 - Premise Gate",
+      "adapter_classification": "derived"
+    },
+    "primary_visual_element": {
+      "type": "array",
+      "authority_source": "authoritative",
+      "authority_section": "2. Stage 0 - Premise Gate",
+      "adapter_classification": "content"
+    },
+    "opposing_visual_element": {
+      "type": "array",
+      "authority_source": "authoritative",
+      "authority_section": "2. Stage 0 - Premise Gate",
+      "adapter_classification": "content"
+    },
+    "mobile_160px_comprehensible": {
+      "type": "boolean",
+      "authority_source": "authoritative",
+      "authority_section": "2. Stage 0 - Premise Gate",
+      "adapter_classification": "derived"
+    },
+    "specific_information_gap": {
+      "type": "string",
+      "authority_source": "authoritative",
+      "authority_section": "2. Stage 0 - Premise Gate",
+      "adapter_classification": "content"
+    },
+    "first_15_second_deliverable": {
+      "type": "boolean",
+      "authority_source": "authoritative",
+      "authority_section": "2. Stage 0 - Premise Gate",
+      "adapter_classification": "derived"
+    },
+    "opening_keyframe_count": {
+      "type": "integer",
+      "authority_source": "technical",
+      "adapter_classification": "metadata"
+    },
+    "hook_evidence_status": {
+      "type": "string",
+      "authority_source": "technical",
+      "adapter_classification": "derived"
+    },
+    "decision": {
+      "type": "string",
+      "authority_source": "technical",
+      "adapter_classification": "result"
+    },
+    "blocker_codes": {
+      "type": "array",
+      "authority_source": "technical",
+      "adapter_classification": "metadata"
+    },
+    "notes": {
+      "type": "string",
+      "authority_source": "technical",
+      "adapter_classification": "metadata"
+    }
+  }
+}

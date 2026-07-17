@@ -1,2 +1,5 @@
-"""Production Handoff boundary. Business implementation is not migrated in Phase 3."""
+"""Validated three-file production handoff export."""
 
+from .service import export_handoff
+
+__all__ = ["export_handoff"]

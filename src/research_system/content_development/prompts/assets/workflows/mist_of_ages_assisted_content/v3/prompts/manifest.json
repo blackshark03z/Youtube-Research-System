@@ -1,0 +1,242 @@
+{
+  "schema_version": 1,
+  "prompt_set_id": "mist_of_ages_package_first_v3",
+  "prompt_set_version": "3",
+  "source_document": {
+    "filename": "Mist_of_Ages_Prompt_Content_AI_Toi_Uu_V3.docx",
+    "sha256": "FAF7A3C6F9965843E14A14167C213A948DAED410A5FE4AA7F531BAC17FD3FE80"
+  },
+  "prompts": {
+    "prompt_01_transcript_analyst.md": {
+      "relative_path": "prompts/prompt_01_transcript_analyst.md",
+      "sha256": "07BE26635CEC0BE1F327A128F8350CDE05271AE3D5B6FD6DE45A06962E941827",
+      "normalized_text_sha256": "B8060C79070C369F58FE88EA82A219A35EAFD106707AADA2DB2CBDD4138D49C1",
+      "raw_markdown_sha256": "07BE26635CEC0BE1F327A128F8350CDE05271AE3D5B6FD6DE45A06962E941827",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "source_section": "Prompt 1 - Transcript Analyst",
+      "adapter_contract_reference": "none",
+      "difference_from_v2": "IDENTICAL",
+      "output_contract": {
+        "response_mode": "SINGLE_ARTIFACT",
+        "artifacts": [
+          {
+            "artifact_id": "transcript_analysis",
+            "required_headings": [
+              "## Subject",
+              "## Competitor Promise",
+              "## Narrative Map",
+              "## Strong Idea-Level Elements",
+              "## Weak or Removable Elements",
+              "## Claims Requiring Verification",
+              "## Originality Risks",
+              "## Neutral Research Questions"
+            ]
+          }
+        ]
+      }
+    },
+    "prompt_02_historical_researcher.md": {
+      "relative_path": "prompts/prompt_02_historical_researcher.md",
+      "sha256": "D448225E513E78517C7C000D839CF2011F4BAE9E6FCE3E799E17F6469604F7DC",
+      "normalized_text_sha256": "B9EEA00F18A38D5A2C622954A50D3798328C380FC89803DC010C86AAEE35454B",
+      "raw_markdown_sha256": "D448225E513E78517C7C000D839CF2011F4BAE9E6FCE3E799E17F6469604F7DC",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "source_section": "Prompt 2 - Historical Researcher + Evidence Ledger",
+      "adapter_contract_reference": "none",
+      "difference_from_v2": "IDENTICAL",
+      "output_contract": {
+        "response_mode": "MULTI_ARTIFACT_TOOL_ENVELOPE",
+        "artifacts": [
+          {
+            "artifact_id": "research_pack",
+            "delivery_marker": "=== FILE 1: research_pack.md ===",
+            "required_headings": [
+              "## Topic Overview",
+              "## Reliable Timeline",
+              "## Key People and Roles",
+              "## Anchor Facts",
+              "## Human Details and Human Cost",
+              "## Myths, Disputes, and Later Accounts",
+              "## Facts That Contradict the Competitor",
+              "## Possible Evidence-Based Contradictions",
+              "## Documented Visual Details",
+              "## Source Notes"
+            ]
+          },
+          {
+            "artifact_id": "evidence_ledger",
+            "delivery_marker": "=== FILE 2: evidence_ledger.md ===",
+            "required_headings": [
+              "CLAIM:",
+              "SOURCE:",
+              "STATUS:",
+              "ALLOWED WORDING:",
+              "NOTES:"
+            ]
+          }
+        ]
+      }
+    },
+    "prompt_03_creative_strategist.md": {
+      "relative_path": "prompts/prompt_03_creative_strategist.md",
+      "sha256": "B9541EB4A36FDF2BB81DC6B515D7C0DDE266AE01139E22BC1829DAC900AEA2B4",
+      "normalized_text_sha256": "9D1CDD36B33E9FF2C7A4E2AA9E743C9E7C2B1D24856095C6FE65F113A0B9AD14",
+      "raw_markdown_sha256": "B9541EB4A36FDF2BB81DC6B515D7C0DDE266AE01139E22BC1829DAC900AEA2B4",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "source_section": "Prompt 3 - Creative Strategist + Publishing Package Designer / 4. Prompt 3 V3 Override - Package Appeal",
+      "adapter_contract_reference": "contracts/creative_package_gate_contract.json",
+      "difference_from_v2": "CONTENT_DIFF",
+      "output_contract": {
+        "response_mode": "SINGLE_ARTIFACT",
+        "artifacts": [
+          {
+            "artifact_id": "locked_creative_package",
+            "required_headings": [
+              "# Locked Creative Package",
+              "## Topic Verdict",
+              "## Locked Central Question",
+              "## Locked Core Angle",
+              "## Viewer Takeaway",
+              "## Primary Package",
+              "## Backup Package A",
+              "## Backup Package B",
+              "## Additional Title Candidates",
+              "## Description Draft",
+              "## Hashtag Draft",
+              "## Keyword Set",
+              "## Required Anchor Facts",
+              "## Required Human-Cost Detail",
+              "## Forbidden Claims",
+              "## Originality Guardrails"
+            ]
+          }
+        ]
+      }
+    },
+    "prompt_04_retention_architect.md": {
+      "relative_path": "prompts/prompt_04_retention_architect.md",
+      "sha256": "631C5D4D7ED7D3020A088F2E921D5349483336FD155D38ADD6B047FE98A8C870",
+      "normalized_text_sha256": "13AFC910FEEFFC6221FFBFEF6F434171A24F2C543DDF7206D7395ABAA0D48B01",
+      "raw_markdown_sha256": "631C5D4D7ED7D3020A088F2E921D5349483336FD155D38ADD6B047FE98A8C870",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "source_section": "Prompt 4 - Retention Architect / 5. Prompt 4 V3 Override - First-30-Seconds Budget",
+      "adapter_contract_reference": "none",
+      "difference_from_v2": "CONTENT_DIFF",
+      "output_contract": {
+        "response_mode": "SINGLE_ARTIFACT",
+        "artifacts": [
+          {
+            "artifact_id": "retention_outline",
+            "required_headings": [
+              "# Retention Outline",
+              "## Package Fulfillment Map",
+              "## 0:00?0:15 ? Package Proof",
+              "## 0:15?0:35 ? Central Question",
+              "## 0:35?1:30 ? Minimum Setup",
+              "## Causal Escalation",
+              "## Evidence-Based Reframe",
+              "## Human Cost and Aftermath",
+              "## Ending and Debate Question",
+              "## Open-Loop Audit",
+              "## Visuality Audit"
+            ]
+          }
+        ]
+      }
+    },
+    "prompt_05_main_writer.md": {
+      "relative_path": "prompts/prompt_05_main_writer.md",
+      "sha256": "7F0EE1442C94DB068F6CA21A6BF1D811879958B3D9B6DD65F09ADAB98FC05723",
+      "normalized_text_sha256": "0F3F8A9DEC098AC4C3FAF8DAADC195E04D82FFFFD77AD4199206C0813CD232A5",
+      "raw_markdown_sha256": "7F0EE1442C94DB068F6CA21A6BF1D811879958B3D9B6DD65F09ADAB98FC05723",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "source_section": "Prompt 5 - Main Writer",
+      "adapter_contract_reference": "none",
+      "difference_from_v2": "IDENTICAL",
+      "output_contract": {
+        "response_mode": "SINGLE_ARTIFACT",
+        "artifacts": [
+          {
+            "artifact_id": "narration_v1",
+            "required_headings": [
+              "## Narration"
+            ]
+          }
+        ]
+      }
+    },
+    "prompt_06_red_team.md": {
+      "relative_path": "prompts/prompt_06_red_team.md",
+      "sha256": "22A60F8BE60947B14650F59EECCA2BC683C8BF5550F18768F6AA261CB51B7C61",
+      "normalized_text_sha256": "4604635E026B9BFF58D749D2C99FD5D6D1947A286CA1E82C2627D925063BB2C6",
+      "raw_markdown_sha256": "22A60F8BE60947B14650F59EECCA2BC683C8BF5550F18768F6AA261CB51B7C61",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "source_section": "Prompt 6 - Independent Red-Team - Script + Package / 6. Prompt 6 V3 Override - Appeal Red-Team",
+      "adapter_contract_reference": "contracts/package_appeal_contract.json",
+      "difference_from_v2": "CONTENT_DIFF",
+      "output_contract": {
+        "response_mode": "SINGLE_ARTIFACT",
+        "artifacts": [
+          {
+            "artifact_id": "red_team_report",
+            "required_headings": [
+              "## Overall Verdict",
+              "## Must Fix ? Narration",
+              "## Must Fix ? Publishing Package",
+              "## Optional Improvements",
+              "## Passed Checks"
+            ]
+          }
+        ]
+      }
+    },
+    "prompt_07_finalizer.md": {
+      "relative_path": "prompts/prompt_07_finalizer.md",
+      "sha256": "AF34413010DC9C82442CB088EE0008200AD6F7C384E2BB6DBC4676E2193D50DB",
+      "normalized_text_sha256": "127E96EBD2BFF4F66ED0E6BD2DE64C1F312AA3D2759FA70CA820DC716D32A8DD",
+      "raw_markdown_sha256": "AF34413010DC9C82442CB088EE0008200AD6F7C384E2BB6DBC4676E2193D50DB",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "source_section": "Prompt 7 - Finalizer - Hai file bàn giao / 7. Prompt 7 V3 Override - Package Authority",
+      "adapter_contract_reference": "contracts/package_authority_contract.json",
+      "difference_from_v2": "CONTENT_DIFF",
+      "output_contract": {
+        "response_mode": "MULTI_ARTIFACT_PROMPT_NATIVE",
+        "artifacts": [
+          {
+            "artifact_id": "content",
+            "native_marker": "=== FILE 1: content.md ==="
+          },
+          {
+            "artifact_id": "publishing_package",
+            "native_marker": "=== FILE 2: publishing_package.md ==="
+          }
+        ]
+      }
+    },
+    "stage_00_premise_gate.md": {
+      "relative_path": "prompts/stage_00_premise_gate.md",
+      "sha256": "1793780D783376A6F26BB661B11FE4E95FE44423F95687D425C3DD6E3F614170",
+      "normalized_text_sha256": "BA7C90E65C86288AF7E1C1210265BF5D3AB79F8CD101709AB084949882F18C92",
+      "raw_markdown_sha256": "1793780D783376A6F26BB661B11FE4E95FE44423F95687D425C3DD6E3F614170",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "source_section": "MIST OF AGES - V3 ADDENDUM / 2. Stage 0 - Premise Gate / 3. Demand Anchor Rule",
+      "adapter_contract_reference": "contracts/premise_gate_contract.json",
+      "difference_from_v2": "NEW_STAGE",
+      "output_contract": {
+        "response_mode": "SINGLE_ARTIFACT",
+        "artifacts": [
+          {
+            "artifact_id": "premise_gate_contract",
+            "required_headings": [
+              "candidate_id",
+              "premise",
+              "human_consequence",
+              "demand_anchor",
+              "decision"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,5 +1,18 @@
 # Compatibility Status
 
+## Phase 6
+
+| Surface | Canonical status | Legacy status | Proof |
+|---|---|---|---|
+| Topic Decision | READY | new canonical boundary | frozen-schema and verdict tests |
+| Channel workspace/project | READY | R4A3C READY | source/output parity and reopen tests |
+| Prompt bundle/parser | READY | R4A3C READY | byte checksums and parser fixtures |
+| Content Development | READY | R4A3C workflow retained | offline end-to-end |
+| Production Handoff | READY | legacy ZIP retained | exact three-file export |
+| `scripts/ui_server.py` | compatibility only | READY | stderr-only warning |
+
+Existing Phase 4 and Phase 5 commands are unchanged. Unknown legacy fields remain in `legacy_extra_fields`. YouTube Auto is `EXTERNAL_UNCHANGED` and Learning System is `NOT_IMPLEMENTED`.
+
 ## Phase 5
 
 | Component | Unified CLI | Legacy wrapper | Canonical schema | Offline parity |
@@ -23,4 +36,4 @@ Status: `PHASE 4 PARTIAL BUSINESS MIGRATION READY`
 
 Unknown source fields are retained in `legacy_extra_fields`. Unknown legacy status values are retained and mapped conservatively. No old command emits a deprecation warning before Phase 4.
 
-No full Market Scanner, Competitor Dataset workflow, channel workspace, or production export was copied into Shared Core. Topic Scan and Video Probe are `READY`; the rest remains `NOT_MIGRATED`.
+No business workflow was copied into Shared Core. All internal Research System modules are now `READY`; compatibility engines remain owned by their business modules.

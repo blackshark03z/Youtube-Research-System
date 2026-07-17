@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "contract_id": "package_appeal_contract",
+  "runtime_parser_id": "package_appeal_v1",
+  "prompt_file": "prompts/prompt_03_creative_strategist.md",
+  "authority_source": "MIST OF AGES - V3 ADDENDUM / 4. Prompt 3 V3 Override - Package Appeal / 6. Prompt 6 V3 Override - Appeal Red-Team",
+  "independent_rejection": true,
+  "no_score_compensation": true,
+  "machine_block_heading": "## Collector Machine Block",
+  "strict_unknown_fields": true,
+  "allowed_enums": {
+    "package_integrity_result": ["PASS", "FAIL"],
+    "package_appeal_result": ["PASS", "REJECT"],
+    "decision": ["PASS", "REVISE", "REJECT"]
+  },
+  "fields": {
+    "evaluated_package_version": { "type": "string" },
+    "evaluated_package_authority_sha256": { "type": "string" },
+    "package_integrity_result": { "type": "string" },
+    "package_appeal_result": { "type": "string" },
+    "concrete_premise_pass": { "type": "boolean" },
+    "demand_anchor_retained": { "type": "boolean" },
+    "one_image_conflict_pass": { "type": "boolean" },
+    "specific_information_gap_pass": { "type": "boolean" },
+    "mobile_160px_readability_pass": { "type": "boolean" },
+    "first_15_second_deliverability_pass": { "type": "boolean" },
+    "common_sense_answer_test_pass": { "type": "boolean" },
+    "strongest_topic_asset_removal_test_pass": { "type": "boolean" },
+    "decision": { "type": "string" },
+    "blocker_codes": { "type": "array" },
+    "notes": { "type": "string" }
+  }
+}

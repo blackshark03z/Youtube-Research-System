@@ -1,5 +1,16 @@
 # Extraction Source Map
 
+## Phase 6 Canonical Root
+
+- YT Input Collector R4A3C:
+  `../canonical_audit_20260717_1918/research_system_sources/extracted_components/YT_input_collector_source_snapshot_2026-07-17/YT input collector`
+- ZIP SHA-256:
+  `BF805F38E801AD250B89E0842883FD15B3A72CF47F9B247BE216F993D2D8BE5D`
+- Source commit:
+  `58c67aba1574b1bb74902bfca5aba85bb9a56dd0c`
+
+This root came only from the attached canonical outer bundle. The snapshot remained read-only.
+
 ## Phase 5 Canonical Roots
 
 - Market Scanner:

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 - Phase 6 Research System Completion
+
+- Migrated Collector R4A3C workspace, workflow, prompt, parser, transaction, recovery, and compatibility UI behavior.
+- Added Topic Decision, canonical content lifecycle, Evidence Ledger, package locking, narration, red-team, and final outputs.
+- Added versioned three-file handoff with schema, identity, path, and checksum validation.
+- Added unified CLI, offline PRODUCE/HOLD/REJECT acceptance, multi-channel tests, and legacy parity.
+- Kept YouTube Auto external and unchanged; Learning System remains unimplemented.
+
 ## 0.3.0 - Phase 5 Market Discovery and Competitor Dataset
 
 - Migrated full Market Scanner and Competitor Dataset Tool v1.1.2 business behavior.

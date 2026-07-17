@@ -1,5 +1,33 @@
 # CLI Guide
 
+## Phase 6 Commands
+
+```text
+python -m research_system topic decide --help
+python -m research_system content project-create --help
+python -m research_system content status --help
+python -m research_system content prepare --help
+python -m research_system content validate --help
+python -m research_system handoff export --help
+```
+
+`topic decide` requires an explicit operator verdict. `content project-create` requires approved topic, PRODUCE decision, channel/domain profiles, and competitor metadata. `content prepare` exports a manual-AI bundle and reports `PROMPT_READY`; it does not claim generation.
+
+`handoff export` writes exactly three files and returns exit code 2 for a blocked handoff.
+
+Legacy compatibility:
+
+```text
+python scripts/ui_server.py
+python yt_input_collector.py
+```
+
+Offline acceptance:
+
+```text
+powershell -ExecutionPolicy Bypass -File .\scripts\run_phase6_acceptance.ps1
+```
+
 ## Phase 5 Commands
 
 ```text

@@ -35,7 +35,7 @@ class ImportCliSmokeTests(unittest.TestCase):
         env = dict(os.environ)
         env["PYTHONPATH"] = str(ROOT / "src")
         result = subprocess.run([sys.executable, "-m", "research_system", "--version"], cwd=ROOT, env=env, capture_output=True, text=True, check=True)
-        self.assertEqual("0.3.0", result.stdout.strip())
+        self.assertEqual("0.4.0", result.stdout.strip())
 
     def test_03_status_entry_point(self):
         env = dict(os.environ)
@@ -47,7 +47,11 @@ class ImportCliSmokeTests(unittest.TestCase):
         self.assertEqual("READY", payload["modules"]["competitor_research"]["video_probe"])
         self.assertEqual("READY", payload["modules"]["market_discovery"]["market_scan"])
         self.assertEqual("READY", payload["modules"]["competitor_research"]["dataset_build"])
-        self.assertEqual("NOT_MIGRATED", payload["modules"]["production_handoff"])
+        self.assertEqual("READY", payload["modules"]["topic_decision"])
+        self.assertEqual("READY", payload["modules"]["content_development"])
+        self.assertEqual("READY", payload["modules"]["production_handoff"])
+        self.assertEqual("EXTERNAL_UNCHANGED", payload["modules"]["production_system_youtube_auto"])
+        self.assertEqual("NOT_IMPLEMENTED", payload["modules"]["learning_system"])
 
     def test_04_phase4_cli_help(self):
         env = dict(os.environ)

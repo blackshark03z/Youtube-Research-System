@@ -12,6 +12,20 @@ from .discovery.topic_scan.cli import add_arguments as add_topic_arguments
 from .discovery.topic_scan.cli import execute as execute_topic
 from .discovery.market_scan.cli import add_arguments as add_market_arguments
 from .discovery.market_scan.cli import execute as execute_market
+from .topic_decision.cli import add_arguments as add_decision_arguments
+from .topic_decision.cli import execute as execute_decision
+from .content_development.cli import (
+    add_prepare_arguments,
+    add_project_create_arguments,
+    add_status_arguments,
+    add_validate_arguments,
+    execute_prepare,
+    execute_project_create,
+    execute_status as execute_content_status,
+    execute_validate,
+)
+from .production_handoff.cli import add_arguments as add_handoff_arguments
+from .production_handoff.cli import execute as execute_handoff
 from .shared.schemas.registry import SchemaRegistry
 from .version import __version__
 
@@ -33,6 +47,24 @@ def build_parser() -> argparse.ArgumentParser:
     add_probe_arguments(probe)
     dataset = competitor_commands.add_parser("dataset-build", help="Build a canonical competitor dataset.")
     add_dataset_arguments(dataset)
+    topic_root = commands.add_parser("topic", help="Topic decision commands.")
+    topic_commands = topic_root.add_subparsers(dest="topic_command", required=True)
+    decide = topic_commands.add_parser("decide", help="Record an operator-authoritative topic decision.")
+    add_decision_arguments(decide)
+    content = commands.add_parser("content", help="Content development commands.")
+    content_commands = content.add_subparsers(dest="content_command", required=True)
+    project_create = content_commands.add_parser("project-create", help="Create a channel-scoped content project.")
+    add_project_create_arguments(project_create)
+    content_status = content_commands.add_parser("status", help="Show canonical project status.")
+    add_status_arguments(content_status)
+    prepare = content_commands.add_parser("prepare", help="Export a versioned manual-AI prompt bundle.")
+    add_prepare_arguments(prepare)
+    validate = content_commands.add_parser("validate", help="Validate required project inputs.")
+    add_validate_arguments(validate)
+    handoff = commands.add_parser("handoff", help="Production handoff commands.")
+    handoff_commands = handoff.add_subparsers(dest="handoff_command", required=True)
+    export = handoff_commands.add_parser("export", help="Export exactly three validated handoff files.")
+    add_handoff_arguments(export)
     return parser
 
 
@@ -45,9 +77,11 @@ def status_payload() -> dict[str, object]:
         "modules": {
             "market_discovery": {"status": "READY", "topic_scan": "READY", "market_scan": "READY"},
             "competitor_research": {"status": "READY", "video_probe": "READY", "dataset_build": "READY"},
-            "topic_decision": "NOT_MIGRATED",
-            "content_development": "NOT_MIGRATED",
-            "production_handoff": "NOT_MIGRATED",
+            "topic_decision": "READY",
+            "content_development": "READY",
+            "production_handoff": "READY",
+            "production_system_youtube_auto": "EXTERNAL_UNCHANGED",
+            "learning_system": "NOT_IMPLEMENTED",
         },
     }
 
@@ -66,6 +100,18 @@ def main(argv: list[str] | None = None) -> int:
             return execute_probe(args)
         if args.command == "competitor" and args.competitor_command == "dataset-build":
             return execute_dataset(args)
+        if args.command == "topic" and args.topic_command == "decide":
+            return execute_decision(args)
+        if args.command == "content" and args.content_command == "project-create":
+            return execute_project_create(args)
+        if args.command == "content" and args.content_command == "status":
+            return execute_content_status(args)
+        if args.command == "content" and args.content_command == "prepare":
+            return execute_prepare(args)
+        if args.command == "content" and args.content_command == "validate":
+            return execute_validate(args)
+        if args.command == "handoff" and args.handoff_command == "export":
+            return execute_handoff(args)
         print(json.dumps(status_payload(), indent=2, sort_keys=True))
         return 0
     except Exception as exc:

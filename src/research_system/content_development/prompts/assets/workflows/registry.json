@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "channel_defaults": {
+    "mist_of_ages": {
+      "workflow_id": "mist_of_ages_assisted_content"
+    }
+  },
+  "workflows": {
+    "mist_of_ages_assisted_content": {
+      "display_name": "Mist of Ages Assisted Content Workflow",
+      "default_version": "1",
+      "legacy_unpinned_version": "1",
+      "versions": {
+        "1": {
+          "status": "ACTIVE",
+          "definition_path": "mist_of_ages_assisted_content/v1/workflow.json",
+          "definition_sha256": "BF0845A079F4083BB1AC8101AA8846D00577C738EAA2DCDAB582FDB4A4E9935E"
+        },
+        "2": {
+          "status": "ACTIVE",
+          "definition_path": "mist_of_ages_assisted_content/v2/workflow.json",
+          "definition_sha256": "5D236DC52EC23150033E40200E9DE3CB8B589A609CD5EF9D185004C9CC4B5606"
+        },
+        "3": {
+          "status": "ACTIVE",
+          "definition_path": "mist_of_ages_assisted_content/v3/workflow.json",
+          "definition_sha256": "EB2B63EED2BD9C169CEC1132CADB4268CF754DD9423BF7F2E9DB55E84F917052"
+        }
+      }
+    }
+  }
+}

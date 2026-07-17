@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "contract_id": "creative_package_gate_contract",
+  "runtime_parser_id": "creative_package_gate_v1",
+  "machine_block_heading": "## Collector Machine Block",
+  "strict_unknown_fields": true,
+  "allowed_enums": {
+    "decision": ["PRODUCE", "REVISE", "TOPIC_REJECTED"]
+  },
+  "fields": {
+    "topic_candidate_id": { "type": "string" },
+    "package_version": { "type": "string" },
+    "primary_package_id": { "type": "string" },
+    "primary_package_direction": { "type": "string" },
+    "concrete_premise": { "type": "string" },
+    "human_consequence": { "type": "string" },
+    "demand_anchor": { "type": "string" },
+    "title_keeps_anchor": { "type": "boolean" },
+    "thumbnail_keeps_anchor": { "type": "boolean" },
+    "replacement_anchor": { "type": "string" },
+    "why_replacement_anchor_is_stronger": { "type": "string" },
+    "gateway_requires_niche_proper_noun": { "type": "boolean" },
+    "one_image_conflict": { "type": "boolean" },
+    "primary_visual_element": { "type": "array" },
+    "opposing_visual_element": { "type": "array" },
+    "specific_information_gap": { "type": "string" },
+    "mobile_160px_comprehensible": { "type": "boolean" },
+    "first_15_second_deliverable": { "type": "boolean" },
+    "primary_title": { "type": "string" },
+    "primary_thumbnail_concept": { "type": "string" },
+    "package_promise": { "type": "string" },
+    "first_15_second_proof": { "type": "string" },
+    "deeper_unresolved_question": { "type": "string" },
+    "backup_packages": { "type": "array" },
+    "decision": { "type": "string" },
+    "blocker_codes": { "type": "array" },
+    "notes": { "type": "string" }
+  },
+  "authority_locked_fields": [
+    "topic_candidate_id",
+    "package_version",
+    "primary_package_id",
+    "primary_package_direction",
+    "primary_title",
+    "primary_thumbnail_concept",
+    "demand_anchor",
+    "package_promise",
+    "first_15_second_proof",
+    "deeper_unresolved_question"
+  ]
+}

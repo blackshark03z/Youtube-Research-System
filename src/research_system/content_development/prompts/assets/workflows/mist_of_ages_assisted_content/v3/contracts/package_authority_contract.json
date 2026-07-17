@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "contract_id": "package_authority_contract",
+  "runtime_parser_id": "final_package_authority_v1",
+  "prompt_file": "prompts/prompt_07_finalizer.md",
+  "authority_source": "MIST OF AGES - V3 ADDENDUM / 7. Prompt 7 V3 Override - Package Authority",
+  "machine_block_heading": "## Collector Authority Block",
+  "strict_unknown_fields": true,
+  "authority_locked_fields": [
+    "package_version",
+    "package_authority_sha256",
+    "primary_package_id",
+    "primary_package_direction",
+    "primary_title",
+    "primary_thumbnail_concept"
+  ],
+  "invariants": [
+    "publishing_package.md is the single authority for title and thumbnail.",
+    "finalizer cannot create a new title.",
+    "finalizer cannot create a new thumbnail concept.",
+    "finalizer cannot replace the primary package.",
+    "only minimal consistency corrections are allowed.",
+    "output files remain content.md and publishing_package.md."
+  ]
+}

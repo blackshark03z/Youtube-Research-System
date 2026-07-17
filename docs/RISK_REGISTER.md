@@ -1,5 +1,20 @@
 # Risk Register
 
+## Phase 6 Additions
+
+| Risk | State | Mitigation |
+|---|---|---|
+| Cross-project or cross-channel mix | MITIGATED | composite paths and project/channel/package checks |
+| Approved package mutates silently | MITIGATED | same-version identity lock |
+| Forbidden evidence reaches handoff | MITIGATED | frozen schema and red-team fail-closed policy |
+| Existing workspace is rewritten | MITIGATED | side-by-side manifests and reopen byte tests |
+| Legacy transaction drift | MITIGATED | source-exact R4A3C engine and parity |
+| Full Collector suite is slow | OPEN/CONTROLLED | split fast/slow suites; canonical run measured 231 seconds |
+| Mocked tests require a key string | ACCEPTED | in-process offline placeholder; no file or network |
+| Prompt provenance has old absolute paths | ACCEPTED/ISOLATED | compatibility asset excluded from portable handoff |
+| No live LLM/content acceptance | ACCEPTED | synthetic fixture is labeled; manual mode retained |
+| Public-release license unresolved | OPEN | internal use only |
+
 ## Phase 5 Additions
 
 | Risk | State | Mitigation |

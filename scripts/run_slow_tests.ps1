@@ -1,5 +1,4 @@
 $ErrorActionPreference = "Stop"
 $env:PYTHONPATH = (Join-Path $PSScriptRoot "..\src")
-python -m unittest discover -s (Join-Path $PSScriptRoot "..\tests_slow") -p "test_*.py" -v
+python -m pytest (Join-Path $PSScriptRoot "..\tests_slow") -q
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-

@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "workflow_id": "mist_of_ages_assisted_content",
+  "workflow_version": "3",
+  "authority_root_path": "D:\\Youtube\\Vận hành kênh\\Mist of Age\\Worflow v3",
+  "extraction_date": "2026-07-16",
+  "extraction_method": "DOCX paragraph extraction from word/document.xml with manual section reconstruction into Markdown/JSON.",
+  "normalization_rules": [
+    "Preserve section order, headings, lists, and output filenames.",
+    "Normalize CRLF to LF in committed Markdown/JSON.",
+    "Trim trailing whitespace only.",
+    "Do not paraphrase authoritative content.",
+    "Use DOCX source text as the authority; use V2 only for unchanged prompt backfills where V3 text is identical."
+  ],
+  "source_documents": [
+    {
+      "filename": "Mist_of_Ages_Prompt_Content_AI_Toi_Uu_V3.docx",
+      "sha256": "FAF7A3C6F9965843E14A14167C213A948DAED410A5FE4AA7F531BAC17FD3FE80",
+      "last_write_time": "2026-07-16T08:46:20.0000000+07:00"
+    },
+    {
+      "filename": "Mist_of_Ages_Workflow_AI_Toi_Uu_V3.docx",
+      "sha256": "0562ED333BC94E9675ECEA4DFC0EDD571FAC6CA3545FB7F6B7F608BCEB424D3C",
+      "last_write_time": "2026-07-16T08:46:20.0000000+07:00"
+    },
+    {
+      "filename": "Mist_of_Ages_Round4_Leader_Action_Plan.md",
+      "sha256": "B59F56E44131D69014299D10FC775247B9424B773735DED559637FB27BB8E5F1",
+      "last_write_time": "2026-07-16T08:46:20.0000000+07:00"
+    },
+    {
+      "filename": "Mist_of_Ages_Improvement_History_Round4.md",
+      "sha256": "D846CC131C8C9421002C564FCA804EBE1511A49C2DC7AD4668014D017E543BD2",
+      "last_write_time": "2026-07-16T08:46:18.0000000+07:00"
+    },
+    {
+      "filename": "Mist_of_Ages_Quy_Trinh_Van_Hanh_Kenh_Round4.txt",
+      "sha256": "FAA49B8C3BD57BCED036C67DAFC47FF51EA03B8A20C69277A3832ED9B6C7616C",
+      "last_write_time": "2026-07-16T08:44:04.0000000+07:00"
+    }
+  ],
+  "inherited_v2_source_hashes": {
+    "workflow_v2": "5D236DC52EC23150033E40200E9DE3CB8B589A609CD5EF9D185004C9CC4B5606",
+    "prompt_01_transcript_analyst.md": "DFDA98B8E805C079D098A2843FC777C0BF34B2674D537A3A4513AA986B15F6D0",
+    "prompt_02_historical_researcher.md": "B844D23E977294A1E4F3879E061B4E004848FE3592EEBAF5FF56CA0526489463",
+    "prompt_05_main_writer.md": "1843925E0B82A20A2D29E56A58C5B08E21950FBD064D66DD576D3AA619ED670D"
+  },
+  "source_to_target_map": [
+    {
+      "source_section": "2. Stage 0 - Premise Gate",
+      "target_file": "workflows/mist_of_ages_assisted_content/v3/prompts/stage_00_premise_gate.md",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "difference_from_v2": "NEW_STAGE",
+      "notes": "Added as the first executable gate step."
+    },
+    {
+      "source_section": "Prompt 1 - Transcript Analyst",
+      "target_file": "workflows/mist_of_ages_assisted_content/v3/prompts/prompt_01_transcript_analyst.md",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "difference_from_v2": "IDENTICAL",
+      "notes": "Prompt 1 was ported directly from the V3 prompt DOCX and is text-identical to V2."
+    },
+    {
+      "source_section": "Prompt 2 - Historical Researcher + Evidence Ledger",
+      "target_file": "workflows/mist_of_ages_assisted_content/v3/prompts/prompt_02_historical_researcher.md",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "difference_from_v2": "IDENTICAL",
+      "notes": "Prompt 2 was ported directly from the V3 prompt DOCX and preserves the Evidence Ledger status enum."
+    },
+    {
+      "source_section": "Prompt 3 - Creative Strategist + Publishing Package Designer / 4. Prompt 3 V3 Override - Package Appeal",
+      "target_file": "workflows/mist_of_ages_assisted_content/v3/prompts/prompt_03_creative_strategist.md",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "difference_from_v2": "CONTENT_DIFF",
+      "notes": "Added V3 package appeal override and technical adapter boundary."
+    },
+    {
+      "source_section": "Prompt 4 - Retention Architect / 5. Prompt 4 V3 Override - First-30-Seconds Budget",
+      "target_file": "workflows/mist_of_ages_assisted_content/v3/prompts/prompt_04_retention_architect.md",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "difference_from_v2": "CONTENT_DIFF",
+      "notes": "Added the first-30-seconds budget and QA gate."
+    },
+    {
+      "source_section": "Prompt 5 - Main Writer",
+      "target_file": "workflows/mist_of_ages_assisted_content/v3/prompts/prompt_05_main_writer.md",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "difference_from_v2": "IDENTICAL",
+      "notes": "Prompt 5 was ported directly from the V3 prompt DOCX and is text-identical to V2."
+    },
+    {
+      "source_section": "Prompt 6 - Independent Red-Team - Script + Package / 6. Prompt 6 V3 Override - Appeal Red-Team",
+      "target_file": "workflows/mist_of_ages_assisted_content/v3/prompts/prompt_06_red_team.md",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "difference_from_v2": "CONTENT_DIFF",
+      "notes": "Package appeal can reject independently of factual integrity."
+    },
+    {
+      "source_section": "Prompt 7 - Finalizer - Hai file bàn giao / 7. Prompt 7 V3 Override - Package Authority",
+      "target_file": "workflows/mist_of_ages_assisted_content/v3/prompts/prompt_07_finalizer.md",
+      "source_classification": "V3_AUTHORITATIVE_DOCX",
+      "difference_from_v2": "CONTENT_DIFF",
+      "notes": "Finalizer becomes a consistency pass over the locked package."
+    }
+  ]
+}

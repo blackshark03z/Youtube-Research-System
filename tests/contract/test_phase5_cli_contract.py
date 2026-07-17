@@ -22,10 +22,12 @@ def test_phase5_unified_commands_parse() -> None:
 
 def test_phase5_status_is_truthful() -> None:
     payload = status_payload()
-    assert payload["research_system_version"] == "0.3.0"
+    assert payload["research_system_version"] == "0.4.0"
     assert payload["modules"]["market_discovery"]["market_scan"] == "READY"
     assert payload["modules"]["competitor_research"]["dataset_build"] == "READY"
-    assert payload["modules"]["topic_decision"] == "NOT_MIGRATED"
+    assert payload["modules"]["topic_decision"] == "READY"
+    assert payload["modules"]["content_development"] == "READY"
+    assert payload["modules"]["production_handoff"] == "READY"
 
 
 def test_legacy_wrapper_help_contracts() -> None:
