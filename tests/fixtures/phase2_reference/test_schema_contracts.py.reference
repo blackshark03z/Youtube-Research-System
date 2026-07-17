@@ -1,0 +1,274 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+import unittest
+from copy import deepcopy
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+
+from outputs.schema_tools.legacy_adapters import adapt_legacy_project, adapt_topic_opportunity
+from outputs.schema_tools.policies import (
+    enforce_approved_package_identity,
+    preserve_operator_verdict,
+    validate_handoff_files,
+)
+from outputs.schema_tools.validator import (
+    SCHEMA_DIR,
+    SchemaValidationError,
+    deterministic_dumps,
+    is_schema_version_compatible,
+    load_schema,
+    normalize_relative_path,
+    validate_instance,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+VALID_DIR = ROOT / "examples" / "valid"
+INVALID_DIR = ROOT / "examples" / "invalid"
+TS = "2026-07-17T12:00:00Z"
+
+
+def read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def valid(name: str) -> dict:
+    return read_json(VALID_DIR / f"{name}.json")
+
+
+def decision() -> dict:
+    return valid("topic_decision_record")
+
+
+def locked_package() -> dict:
+    return {
+        "schema_name": "locked_package_reference",
+        "schema_version": "1.0.0",
+        "created_at": TS,
+        "package_id": "package_001",
+        "content_project_id": "project_001",
+        "package_version": "1.0.0",
+        "primary_title": "The Harbor Machine",
+        "primary_thumbnail_reference": "thumbnail_001",
+        "package_promise": "Reveal the machine that moved an empire.",
+        "first_15_second_proof": "Show the mechanism and surviving evidence.",
+        "demand_anchor": "ancient harbor engineering",
+        "locked_at": TS,
+        "approval_status": "APPROVED",
+    }
+
+
+class SchemaCatalogTests(unittest.TestCase):
+    def test_01_all_23_schemas_are_structurally_valid(self):
+        paths = sorted(SCHEMA_DIR.glob("*.schema.json"))
+        self.assertEqual(23, len(paths))
+        for path in paths:
+            schema = read_json(path)
+            Draft202012Validator.check_schema(schema)
+            self.assertEqual("https://json-schema.org/draft/2020-12/schema", schema["$schema"])
+            self.assertIn("schema_name", schema["required"])
+            self.assertIn("schema_version", schema["required"])
+            self.assertIn("created_at", schema["required"])
+            self.assertFalse(schema["additionalProperties"])
+
+    def test_02_required_field_validation(self):
+        payload = valid("channel_profile")
+        payload.pop("channel_id")
+        with self.assertRaises(SchemaValidationError):
+            validate_instance("channel_profile", payload)
+
+    def test_03_unknown_enum_rejection(self):
+        payload = valid("video_candidate")
+        payload["baseline_confidence"] = "CERTAIN"
+        with self.assertRaises(SchemaValidationError):
+            validate_instance("video_candidate", payload)
+
+    def test_04_iso_utc_timestamp_validation(self):
+        for timestamp in ("2026-07-17 12:00:00", "2026-07-17T12:00:00+07:00"):
+            payload = valid("research_run_manifest")
+            payload["created_at"] = timestamp
+            with self.assertRaises(SchemaValidationError):
+                validate_instance("research_run_manifest", payload)
+
+    def test_05_stable_id_validation(self):
+        payload = valid("channel_profile")
+        payload["channel_id"] = "C:/absolute/path"
+        with self.assertRaises(SchemaValidationError):
+            validate_instance("channel_profile", payload)
+
+    def test_06_deterministic_serialization(self):
+        left = {"b": 2, "a": {"z": "xin chao", "y": 1}}
+        right = {"a": {"y": 1, "z": "xin chao"}, "b": 2}
+        self.assertEqual(deterministic_dumps(left), deterministic_dumps(right))
+        self.assertEqual('{"a":{"y":1,"z":"xin chao"},"b":2}', deterministic_dumps(left))
+
+    def test_07_round_trip_serialization(self):
+        for path in sorted(VALID_DIR.glob("*.json")):
+            payload = read_json(path)
+            serialized = deterministic_dumps(payload)
+            restored = json.loads(serialized)
+            self.assertEqual(payload, restored)
+            validate_instance(payload["schema_name"], restored)
+
+    def test_08_unknown_field_policy(self):
+        payload = valid("channel_profile")
+        payload["unknown"] = "reject"
+        with self.assertRaises(SchemaValidationError):
+            validate_instance("channel_profile", payload)
+        payload.pop("unknown")
+        payload["legacy_extra_fields"] = {"unknown": "retained"}
+        validate_instance("channel_profile", payload)
+
+    def test_09_legacy_adapter_retains_unknown_fields(self):
+        source = {
+            "topic_group_id": "topic_legacy_001",
+            "topic": "Legacy topic",
+            "status": "SHORTLIST",
+            "video_ids": [],
+            "channel_ids": [],
+            "legacy_score_detail": {"score": 7.3},
+        }
+        domain = valid("channel_profile")["domain_profile"]
+        adapted = adapt_topic_opportunity(source, channel_id="channel_alpha", domain_profile=domain)
+        validate_instance("topic_candidate", adapted)
+        self.assertEqual(source["legacy_score_detail"], adapted["legacy_extra_fields"]["legacy_score_detail"])
+
+    def test_10_empty_baseline_rejection(self):
+        payload = read_json(INVALID_DIR / "channel_baseline_empty.json")
+        with self.assertRaises(SchemaValidationError):
+            validate_instance("channel_baseline", payload)
+
+    def test_11_outlier_without_valid_baseline_rejection(self):
+        payload = valid("video_candidate")
+        payload["derived_metrics"]["baseline_reference"] = None
+        payload["baseline_confidence"] = "NONE"
+        with self.assertRaises(SchemaValidationError):
+            validate_instance("video_candidate", payload)
+        probe = valid("video_probe")
+        probe["probe_status"] = "INSUFFICIENT_BASELINE"
+        with self.assertRaises(SchemaValidationError):
+            validate_instance("video_probe", probe)
+
+    def test_12_operator_verdict_cannot_be_overwritten(self):
+        existing = decision()
+        incoming = deepcopy(existing)
+        incoming["operator_verdict"] = "REJECT"
+        with self.assertRaises(SchemaValidationError):
+            preserve_operator_verdict(existing, incoming)
+        incoming["decision_record_id"] = "decision_002"
+        preserve_operator_verdict(existing, incoming)
+
+    def test_13_approved_package_identity_requires_new_version(self):
+        existing = locked_package()
+        incoming = deepcopy(existing)
+        incoming["primary_title"] = "Changed title"
+        with self.assertRaises(SchemaValidationError):
+            enforce_approved_package_identity(existing, incoming)
+        incoming["package_version"] = "1.1.0"
+        enforce_approved_package_identity(existing, incoming)
+
+    def test_14_handoff_rejects_missing_content_file(self):
+        payload = valid("production_handoff")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            publishing_path = root / normalize_relative_path(payload["publishing_package_file"]["storage_location"])
+            publishing_path.parent.mkdir(parents=True)
+            publishing_path.write_text("package", encoding="utf-8")
+            payload["publishing_package_file"]["checksum"] = hashlib.sha256(b"package").hexdigest().upper()
+            with self.assertRaisesRegex(SchemaValidationError, "content_file: required file is missing"):
+                validate_handoff_files(payload, temp_dir)
+
+    def test_15_handoff_rejects_missing_publishing_package_file(self):
+        payload = valid("production_handoff")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            content_path = root / normalize_relative_path(payload["content_file"]["storage_location"])
+            content_path.parent.mkdir(parents=True)
+            content_path.write_text("content", encoding="utf-8")
+            payload["content_file"]["checksum"] = hashlib.sha256(b"content").hexdigest().upper()
+            with self.assertRaisesRegex(SchemaValidationError, "publishing_package_file: required file is missing"):
+                validate_handoff_files(payload, temp_dir)
+
+    def test_16_handoff_rejects_mixed_project_ids(self):
+        payload = valid("production_handoff")
+        payload["publishing_package_file"]["content_project_id"] = "project_other"
+        with self.assertRaisesRegex(SchemaValidationError, "all artifacts must use"):
+            validate_instance("production_handoff", payload)
+
+    def test_17_secret_like_fields_are_rejected(self):
+        aliases = ("api_key", "accessToken", "refresh-token", "client_secret", "authorization_header", "cookie", "session_token")
+        for alias in aliases:
+            payload = valid("research_run_manifest")
+            payload["input_parameters"][alias] = "forbidden"
+            with self.assertRaisesRegex(SchemaValidationError, "secret-like field"):
+                validate_instance("research_run_manifest", payload)
+
+    def test_18_windows_and_posix_relative_path_compatibility(self):
+        self.assertEqual("channels/channel_alpha/content.md", normalize_relative_path("channels\\channel_alpha\\content.md"))
+        self.assertEqual("channels/channel_alpha/content.md", normalize_relative_path("channels/channel_alpha/content.md"))
+        for absolute in ("C:\\workspace\\content.md", "/workspace/content.md", "\\\\server\\share\\content.md"):
+            with self.assertRaises(ValueError):
+                normalize_relative_path(absolute)
+
+    def test_19_utf8_support(self):
+        payload = valid("topic_candidate")
+        payload["topic_label"] = "Cang co dai da van hanh nhu the nao?"
+        payload["evidence_summary"] = "Du lieu cong khai duoc giu nguyen; ghi chu ho tro UTF-8: lich su."
+        restored = json.loads(deterministic_dumps(payload))
+        validate_instance("topic_candidate", restored)
+        self.assertEqual(payload["topic_label"], restored["topic_label"])
+
+    def test_20_schema_version_compatibility(self):
+        self.assertTrue(is_schema_version_compatible("1.0.1", "1.0.0"))
+        self.assertTrue(is_schema_version_compatible("1.2.0", "1.1.9"))
+        self.assertFalse(is_schema_version_compatible("1.0.0", "1.1.0"))
+        self.assertFalse(is_schema_version_compatible("2.0.0", "1.9.9"))
+        with self.assertRaises(ValueError):
+            is_schema_version_compatible("v1", "1.0.0")
+
+    def test_21_no_silent_data_loss_in_project_adapter(self):
+        source = {
+            "project_slug": "20260717_legacy_project",
+            "channel_slug": "channel_alpha",
+            "youtube_channel_id": "UCALPHA001",
+            "status": "READY_FOR_WORKFLOW",
+            "created_at": TS,
+            "workflow_version": "1.0.0",
+            "artifact_index": [],
+            "manual_note": "preserve this",
+            "old_nested_state": {"value": 42},
+        }
+        domain = valid("channel_profile")["domain_profile"]
+        adapted = adapt_legacy_project(source, domain_profile=domain, topic_candidate_id="topic_candidate_001")
+        validate_instance("content_project_manifest", adapted)
+        self.assertEqual("preserve this", adapted["legacy_extra_fields"]["manual_note"])
+        self.assertEqual({"value": 42}, adapted["legacy_extra_fields"]["old_nested_state"])
+
+    def test_22_all_invalid_examples_are_rejected(self):
+        paths = sorted(INVALID_DIR.glob("*.json"))
+        self.assertGreaterEqual(len(paths), 9)
+        for path in paths:
+            payload = read_json(path)
+            with self.subTest(path=path.name):
+                with self.assertRaises(SchemaValidationError):
+                    validate_instance(payload["schema_name"], payload)
+
+    def test_23_valid_handoff_files_and_checksums(self):
+        payload = valid("production_handoff")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for field_name, content in (("content_file", b"content"), ("publishing_package_file", b"package")):
+                path = root / normalize_relative_path(payload[field_name]["storage_location"])
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+                payload[field_name]["checksum"] = hashlib.sha256(content).hexdigest().upper()
+            validate_handoff_files(payload, temp_dir)
+
+
+if __name__ == "__main__":
+    unittest.main()
+

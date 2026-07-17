@@ -1,0 +1,42 @@
+{
+  "baseline_reference": "",
+  "channel_baseline": "baseline_001",
+  "confidence": "NONE",
+  "created_at": "2026-07-17T12:00:00Z",
+  "derived_metrics": {
+    "opportunity_score": 1.9
+  },
+  "observed_metrics": {
+    "age_days": 46,
+    "comments": 310,
+    "likes": 4200,
+    "subscriber_count": 80000,
+    "views": 120000,
+    "views_per_day": 2608.7
+  },
+  "outlier_score": 2.4,
+  "probe_status": "COMPLETE",
+  "raw_target_metrics": {
+    "likeCount": "4200",
+    "viewCount": "120000"
+  },
+  "schema_name": "video_probe",
+  "schema_version": "1.0.0",
+  "source_lineage": [
+    {
+      "observed_at": "2026-07-17T12:00:00Z",
+      "source_id": "youtube_video_YOUTUBE123",
+      "source_type": "youtube_data_api"
+    }
+  ],
+  "target_video": {
+    "title": "How an Ancient Harbor Worked",
+    "video_id": "YOUTUBE123",
+    "youtube_channel_id": "UCCHANNEL001"
+  },
+  "video_candidate_id": "video_candidate_001",
+  "video_probe_id": "video_probe_001",
+  "views_per_day": 2608.7,
+  "views_per_subscriber": 1.5,
+  "warnings": []
+}

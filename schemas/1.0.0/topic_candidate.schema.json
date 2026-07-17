@@ -1,0 +1,681 @@
+{
+  "$defs": {
+    "artifact_ref": {
+      "additionalProperties": false,
+      "properties": {
+        "approval_status": {
+          "enum": [
+            "DRAFT",
+            "REVIEW",
+            "APPROVED",
+            "REJECTED",
+            "SUPERSEDED"
+          ],
+          "type": "string"
+        },
+        "artifact_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "artifact_type": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "checksum": {
+          "$ref": "#/$defs/checksum"
+        },
+        "content_project_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "created_at": {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        "format_version": {
+          "$ref": "#/$defs/schema_version"
+        },
+        "producer": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "schema_version": {
+          "$ref": "#/$defs/schema_version"
+        },
+        "storage_location": {
+          "$ref": "#/$defs/portable_location"
+        }
+      },
+      "required": [
+        "artifact_id",
+        "artifact_type",
+        "storage_location",
+        "checksum",
+        "created_at",
+        "producer"
+      ],
+      "type": "object"
+    },
+    "checksum": {
+      "pattern": "^[A-Fa-f0-9]{64}$",
+      "type": "string"
+    },
+    "domain_profile_ref": {
+      "additionalProperties": false,
+      "properties": {
+        "domain_profile_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "domain_profile_version": {
+          "$ref": "#/$defs/schema_version"
+        },
+        "domain_type": {
+          "enum": [
+            "history",
+            "finance",
+            "entertainment",
+            "general"
+          ],
+          "type": "string"
+        },
+        "profile_location": {
+          "$ref": "#/$defs/portable_location"
+        }
+      },
+      "required": [
+        "domain_profile_id",
+        "domain_profile_version",
+        "domain_type",
+        "profile_location"
+      ],
+      "type": "object"
+    },
+    "extensions": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "portable_location": {
+      "minLength": 1,
+      "pattern": "^(?!(?:[A-Za-z]:[\\\\/]|[\\\\/]))(?!.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$)).+$",
+      "type": "string"
+    },
+    "provenance_entry": {
+      "additionalProperties": false,
+      "properties": {
+        "checksum": {
+          "$ref": "#/$defs/checksum"
+        },
+        "observed_at": {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        "source_artifact": {
+          "$ref": "#/$defs/portable_location"
+        },
+        "source_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "source_type": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_id",
+        "source_type"
+      ],
+      "type": "object"
+    },
+    "public_metrics": {
+      "additionalProperties": false,
+      "properties": {
+        "age_days": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "comments": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "likes": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subscriber_count": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "views": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "views_per_day": {
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "views"
+      ],
+      "type": "object"
+    },
+    "reference": {
+      "additionalProperties": false,
+      "properties": {
+        "checksum": {
+          "$ref": "#/$defs/checksum"
+        },
+        "location": {
+          "$ref": "#/$defs/portable_location"
+        },
+        "reference_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "reference_type": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "reference_id",
+        "reference_type"
+      ],
+      "type": "object"
+    },
+    "schema_version": {
+      "pattern": "^[1-9][0-9]*\\.[0-9]+\\.[0-9]+$",
+      "type": "string"
+    },
+    "stable_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+      "type": "string"
+    },
+    "utc_timestamp": {
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$",
+      "type": "string"
+    }
+  },
+  "$id": "https://research-system.local/schemas/topic_candidate/1.0.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Canonical Research System contract owned by Market Discovery.",
+  "properties": {
+    "candidate_status": {
+      "enum": [
+        "SHORTLIST",
+        "HOLD",
+        "REJECT",
+        "APPROVED_FOR_RESEARCH",
+        "APPROVED_FOR_CONTENT"
+      ],
+      "type": "string"
+    },
+    "channel_candidate_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "channel_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "competitor_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "content_project_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "created_at": {
+      "$ref": "#/$defs/utc_timestamp"
+    },
+    "decision_state": {
+      "additionalProperties": false,
+      "properties": {
+        "decided_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/utc_timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "machine_recommendation": {
+          "enum": [
+            "PRODUCE",
+            "HOLD",
+            "REJECT"
+          ],
+          "type": "string"
+        },
+        "operator_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operator_verdict": {
+          "enum": [
+            "PRODUCE",
+            "HOLD",
+            "REJECT",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "machine_recommendation",
+        "operator_verdict",
+        "operator_reason",
+        "decided_at"
+      ],
+      "type": "object"
+    },
+    "demand_anchor": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "demand_anchor_audit": {
+      "additionalProperties": false,
+      "properties": {
+        "demand_anchor": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "replacement_anchor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thumbnail_keeps_anchor": {
+          "type": "boolean"
+        },
+        "title_keeps_anchor": {
+          "type": "boolean"
+        },
+        "why_replacement_is_stronger": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "demand_anchor",
+        "title_keeps_anchor",
+        "thumbnail_keeps_anchor",
+        "replacement_anchor",
+        "why_replacement_is_stronger"
+      ],
+      "type": "object"
+    },
+    "domain_profile": {
+      "$ref": "#/$defs/domain_profile_ref"
+    },
+    "evidence_summary": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "extensions": {
+      "$ref": "#/$defs/extensions"
+    },
+    "hard_gate_failures": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "legacy_extra_fields": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "market_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "observed_evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "cross_channel_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "public_demand_metrics": {
+          "additionalProperties": {
+            "type": [
+              "number",
+              "integer",
+              "null"
+            ]
+          },
+          "type": "object"
+        },
+        "supporting_channels": {
+          "items": {
+            "$ref": "#/$defs/stable_id"
+          },
+          "type": "array"
+        },
+        "supporting_video_candidates": {
+          "items": {
+            "$ref": "#/$defs/stable_id"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "supporting_video_candidates",
+        "supporting_channels",
+        "cross_channel_count",
+        "public_demand_metrics"
+      ],
+      "type": "object"
+    },
+    "one_sentence_premise": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "portfolio_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "provenance": {
+      "items": {
+        "$ref": "#/$defs/provenance_entry"
+      },
+      "type": "array"
+    },
+    "research_run_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "schema_name": {
+      "const": "topic_candidate"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_artifact": {
+      "$ref": "#/$defs/portable_location"
+    },
+    "source_module": {
+      "enum": [
+        "Shared Core",
+        "Market Discovery",
+        "Competitor Research",
+        "Topic Decision",
+        "Content Development",
+        "Production Handoff"
+      ],
+      "type": "string"
+    },
+    "strategic_assessment": {
+      "additionalProperties": false,
+      "properties": {
+        "cold_audience_comprehension": {
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "string"
+            },
+            "rating": {
+              "enum": [
+                "PASS",
+                "FAIL",
+                "UNKNOWN"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "rating"
+          ],
+          "type": "object"
+        },
+        "concrete_action_or_consequence": {
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "string"
+            },
+            "rating": {
+              "enum": [
+                "PASS",
+                "FAIL",
+                "UNKNOWN"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "rating"
+          ],
+          "type": "object"
+        },
+        "first_15_second_deliverability": {
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "string"
+            },
+            "rating": {
+              "enum": [
+                "PASS",
+                "FAIL",
+                "UNKNOWN"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "rating"
+          ],
+          "type": "object"
+        },
+        "human_consequence": {
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "string"
+            },
+            "rating": {
+              "enum": [
+                "PASS",
+                "FAIL",
+                "UNKNOWN"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "rating"
+          ],
+          "type": "object"
+        },
+        "mobile_readability_hypothesis": {
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "string"
+            },
+            "rating": {
+              "enum": [
+                "PASS",
+                "FAIL",
+                "UNKNOWN"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "rating"
+          ],
+          "type": "object"
+        },
+        "one_image_conflict": {
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "string"
+            },
+            "rating": {
+              "enum": [
+                "PASS",
+                "FAIL",
+                "UNKNOWN"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "rating"
+          ],
+          "type": "object"
+        },
+        "originality_room": {
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "string"
+            },
+            "rating": {
+              "enum": [
+                "PASS",
+                "FAIL",
+                "UNKNOWN"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "rating"
+          ],
+          "type": "object"
+        },
+        "production_complexity": {
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "string"
+            },
+            "rating": {
+              "enum": [
+                "PASS",
+                "FAIL",
+                "UNKNOWN"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "rating"
+          ],
+          "type": "object"
+        },
+        "researchability": {
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "string"
+            },
+            "rating": {
+              "enum": [
+                "PASS",
+                "FAIL",
+                "UNKNOWN"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "rating"
+          ],
+          "type": "object"
+        },
+        "specific_information_gap": {
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "string"
+            },
+            "rating": {
+              "enum": [
+                "PASS",
+                "FAIL",
+                "UNKNOWN"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "rating"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "cold_audience_comprehension",
+        "concrete_action_or_consequence",
+        "human_consequence",
+        "one_image_conflict",
+        "specific_information_gap",
+        "mobile_readability_hypothesis",
+        "first_15_second_deliverability",
+        "production_complexity",
+        "originality_room",
+        "researchability"
+      ],
+      "type": "object"
+    },
+    "topic_candidate_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "topic_label": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "updated_at": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "video_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "workflow_version": {
+      "$ref": "#/$defs/schema_version"
+    }
+  },
+  "required": [
+    "schema_name",
+    "schema_version",
+    "created_at",
+    "topic_candidate_id",
+    "channel_id",
+    "domain_profile",
+    "topic_label",
+    "one_sentence_premise",
+    "demand_anchor",
+    "evidence_summary",
+    "candidate_status",
+    "observed_evidence",
+    "strategic_assessment",
+    "demand_anchor_audit",
+    "decision_state",
+    "hard_gate_failures"
+  ],
+  "title": "topic_candidate",
+  "type": "object"
+}

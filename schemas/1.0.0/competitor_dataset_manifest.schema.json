@@ -1,0 +1,407 @@
+{
+  "$defs": {
+    "artifact_ref": {
+      "additionalProperties": false,
+      "properties": {
+        "approval_status": {
+          "enum": [
+            "DRAFT",
+            "REVIEW",
+            "APPROVED",
+            "REJECTED",
+            "SUPERSEDED"
+          ],
+          "type": "string"
+        },
+        "artifact_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "artifact_type": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "checksum": {
+          "$ref": "#/$defs/checksum"
+        },
+        "content_project_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "created_at": {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        "format_version": {
+          "$ref": "#/$defs/schema_version"
+        },
+        "producer": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "schema_version": {
+          "$ref": "#/$defs/schema_version"
+        },
+        "storage_location": {
+          "$ref": "#/$defs/portable_location"
+        }
+      },
+      "required": [
+        "artifact_id",
+        "artifact_type",
+        "storage_location",
+        "checksum",
+        "created_at",
+        "producer"
+      ],
+      "type": "object"
+    },
+    "checksum": {
+      "pattern": "^[A-Fa-f0-9]{64}$",
+      "type": "string"
+    },
+    "domain_profile_ref": {
+      "additionalProperties": false,
+      "properties": {
+        "domain_profile_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "domain_profile_version": {
+          "$ref": "#/$defs/schema_version"
+        },
+        "domain_type": {
+          "enum": [
+            "history",
+            "finance",
+            "entertainment",
+            "general"
+          ],
+          "type": "string"
+        },
+        "profile_location": {
+          "$ref": "#/$defs/portable_location"
+        }
+      },
+      "required": [
+        "domain_profile_id",
+        "domain_profile_version",
+        "domain_type",
+        "profile_location"
+      ],
+      "type": "object"
+    },
+    "extensions": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "portable_location": {
+      "minLength": 1,
+      "pattern": "^(?!(?:[A-Za-z]:[\\\\/]|[\\\\/]))(?!.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$)).+$",
+      "type": "string"
+    },
+    "provenance_entry": {
+      "additionalProperties": false,
+      "properties": {
+        "checksum": {
+          "$ref": "#/$defs/checksum"
+        },
+        "observed_at": {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        "source_artifact": {
+          "$ref": "#/$defs/portable_location"
+        },
+        "source_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "source_type": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_id",
+        "source_type"
+      ],
+      "type": "object"
+    },
+    "public_metrics": {
+      "additionalProperties": false,
+      "properties": {
+        "age_days": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "comments": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "likes": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subscriber_count": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "views": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "views_per_day": {
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "views"
+      ],
+      "type": "object"
+    },
+    "reference": {
+      "additionalProperties": false,
+      "properties": {
+        "checksum": {
+          "$ref": "#/$defs/checksum"
+        },
+        "location": {
+          "$ref": "#/$defs/portable_location"
+        },
+        "reference_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "reference_type": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "reference_id",
+        "reference_type"
+      ],
+      "type": "object"
+    },
+    "schema_version": {
+      "pattern": "^[1-9][0-9]*\\.[0-9]+\\.[0-9]+$",
+      "type": "string"
+    },
+    "stable_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+      "type": "string"
+    },
+    "utc_timestamp": {
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$",
+      "type": "string"
+    }
+  },
+  "$id": "https://research-system.local/schemas/competitor_dataset_manifest/1.0.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Canonical Research System contract owned by Competitor Research.",
+  "properties": {
+    "channel_candidate_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "channel_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "channel_records": {
+      "items": {
+        "$ref": "#/$defs/artifact_ref"
+      },
+      "type": "array"
+    },
+    "collected_at": {
+      "$ref": "#/$defs/utc_timestamp"
+    },
+    "collection_policy": {
+      "additionalProperties": false,
+      "properties": {
+        "date_range_end": {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        "date_range_start": {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        "livestream_exclusion": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "long_form_definition": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "shorts_exclusion": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "snapshot_policy": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "source_restrictions": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "long_form_definition",
+        "shorts_exclusion",
+        "livestream_exclusion",
+        "date_range_start",
+        "date_range_end",
+        "snapshot_policy",
+        "source_restrictions"
+      ],
+      "type": "object"
+    },
+    "competitor_dataset_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "competitor_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "content_project_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "created_at": {
+      "$ref": "#/$defs/utc_timestamp"
+    },
+    "dataset_version": {
+      "$ref": "#/$defs/schema_version"
+    },
+    "exclusion_policy": {
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rules"
+      ],
+      "type": "object"
+    },
+    "legacy_extra_fields": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "market_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "missing_data": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "portfolio_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "provenance": {
+      "items": {
+        "$ref": "#/$defs/provenance_entry"
+      },
+      "type": "array"
+    },
+    "public_data_only_disclaimer": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "research_run_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "schema_name": {
+      "const": "competitor_dataset_manifest"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_artifact": {
+      "$ref": "#/$defs/portable_location"
+    },
+    "source_module": {
+      "enum": [
+        "Shared Core",
+        "Market Discovery",
+        "Competitor Research",
+        "Topic Decision",
+        "Content Development",
+        "Production Handoff"
+      ],
+      "type": "string"
+    },
+    "thumbnail_references": {
+      "items": {
+        "$ref": "#/$defs/artifact_ref"
+      },
+      "type": "array"
+    },
+    "topic_candidate_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "transcript_references": {
+      "items": {
+        "$ref": "#/$defs/artifact_ref"
+      },
+      "type": "array"
+    },
+    "updated_at": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "video_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "video_records": {
+      "items": {
+        "$ref": "#/$defs/artifact_ref"
+      },
+      "type": "array"
+    },
+    "workflow_version": {
+      "$ref": "#/$defs/schema_version"
+    }
+  },
+  "required": [
+    "schema_name",
+    "schema_version",
+    "created_at",
+    "competitor_dataset_id",
+    "channel_id",
+    "research_run_id",
+    "collected_at",
+    "channel_records",
+    "video_records",
+    "thumbnail_references",
+    "transcript_references",
+    "dataset_version",
+    "collection_policy",
+    "exclusion_policy",
+    "missing_data",
+    "public_data_only_disclaimer"
+  ],
+  "title": "competitor_dataset_manifest",
+  "type": "object"
+}

@@ -1,0 +1,51 @@
+{
+  "cache_policy": {
+    "cache_location": "cache/youtube",
+    "mode": "READ_WRITE"
+  },
+  "channel_id": "channel_alpha",
+  "created_at": "2026-07-17T12:00:00Z",
+  "deterministic_anchor_time": "2026-07-17T12:00:00Z",
+  "domain_profile": {
+    "domain_profile_id": "history_general",
+    "domain_profile_version": "1.0.0",
+    "domain_type": "history",
+    "profile_location": "domain_profiles/history_general/domain_profile.json"
+  },
+  "error_summary": null,
+  "input_parameters": {
+    "window_days": 90
+  },
+  "output_artifacts": [
+    {
+      "artifact_id": "artifact_market_candidates",
+      "artifact_type": "market_candidates",
+      "checksum": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "created_at": "2026-07-17T12:00:00Z",
+      "producer": "Research System",
+      "schema_version": "1.0.0",
+      "storage_location": "runs/run_market_20260717_001/market_candidates.json"
+    }
+  ],
+  "research_run_id": "run_market_20260717_001",
+  "run_status": "COMPLETED",
+  "run_type": "MARKET_SCAN",
+  "schema_name": "research_run_manifest",
+  "schema_version": "1.0.0",
+  "schema_versions": {
+    "market_candidate": "1.0.0"
+  },
+  "source_lineage": [
+    {
+      "source_id": "query_001",
+      "source_type": "youtube_search"
+    }
+  ],
+  "source_queries": [
+    "ancient engineering"
+  ],
+  "started_at": "2026-07-17T12:00:00Z",
+  "tool_version": "market-discovery/1.0.0",
+  "warnings": [],
+  "workflow_version": "1.0.0"
+}

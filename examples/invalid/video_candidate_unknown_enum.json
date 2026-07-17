@@ -1,0 +1,35 @@
+{
+  "baseline_confidence": "CERTAIN",
+  "channel_id": "channel_competitor_001",
+  "created_at": "2026-07-17T12:00:00Z",
+  "derived_metrics": {
+    "baseline_reference": "baseline_001",
+    "opportunity_score": 1.9,
+    "outlier_score": 2.4,
+    "views_per_subscriber": 1.5
+  },
+  "duration_seconds": 840,
+  "metric_method_version": "1.0.0",
+  "observed_at": "2026-07-17T12:00:00Z",
+  "observed_metrics": {
+    "age_days": 46,
+    "comments": 310,
+    "likes": 4200,
+    "subscriber_count": 80000,
+    "views": 120000,
+    "views_per_day": 2608.7
+  },
+  "published_at": "2026-06-01T10:00:00Z",
+  "query_lineage": [
+    "ancient engineering"
+  ],
+  "same_format_rule": "long_form_600_1200_seconds",
+  "schema_name": "video_candidate",
+  "schema_version": "1.0.0",
+  "search_rank": 3,
+  "source_query": "ancient engineering",
+  "title": "How an Ancient Harbor Worked",
+  "url": "https://www.youtube.com/watch?v=YOUTUBE123",
+  "video_candidate_id": "video_candidate_001",
+  "video_id": "YOUTUBE123"
+}

@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+build/
+dist/
+*.egg-info/
+.env
+youtube_api_key.txt
+youtube_oauth_client.json
+secrets/
+cache/
+logs/
+*.log
+*.jsonl
+*.tmp
+

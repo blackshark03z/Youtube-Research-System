@@ -1,0 +1,375 @@
+{
+  "$defs": {
+    "artifact_ref": {
+      "additionalProperties": false,
+      "properties": {
+        "approval_status": {
+          "enum": [
+            "DRAFT",
+            "REVIEW",
+            "APPROVED",
+            "REJECTED",
+            "SUPERSEDED"
+          ],
+          "type": "string"
+        },
+        "artifact_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "artifact_type": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "checksum": {
+          "$ref": "#/$defs/checksum"
+        },
+        "content_project_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "created_at": {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        "format_version": {
+          "$ref": "#/$defs/schema_version"
+        },
+        "producer": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "schema_version": {
+          "$ref": "#/$defs/schema_version"
+        },
+        "storage_location": {
+          "$ref": "#/$defs/portable_location"
+        }
+      },
+      "required": [
+        "artifact_id",
+        "artifact_type",
+        "storage_location",
+        "checksum",
+        "created_at",
+        "producer"
+      ],
+      "type": "object"
+    },
+    "checksum": {
+      "pattern": "^[A-Fa-f0-9]{64}$",
+      "type": "string"
+    },
+    "domain_profile_ref": {
+      "additionalProperties": false,
+      "properties": {
+        "domain_profile_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "domain_profile_version": {
+          "$ref": "#/$defs/schema_version"
+        },
+        "domain_type": {
+          "enum": [
+            "history",
+            "finance",
+            "entertainment",
+            "general"
+          ],
+          "type": "string"
+        },
+        "profile_location": {
+          "$ref": "#/$defs/portable_location"
+        }
+      },
+      "required": [
+        "domain_profile_id",
+        "domain_profile_version",
+        "domain_type",
+        "profile_location"
+      ],
+      "type": "object"
+    },
+    "extensions": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "portable_location": {
+      "minLength": 1,
+      "pattern": "^(?!(?:[A-Za-z]:[\\\\/]|[\\\\/]))(?!.*(?:^|[\\\\/])\\.\\.(?:[\\\\/]|$)).+$",
+      "type": "string"
+    },
+    "provenance_entry": {
+      "additionalProperties": false,
+      "properties": {
+        "checksum": {
+          "$ref": "#/$defs/checksum"
+        },
+        "observed_at": {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        "source_artifact": {
+          "$ref": "#/$defs/portable_location"
+        },
+        "source_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "source_type": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_id",
+        "source_type"
+      ],
+      "type": "object"
+    },
+    "public_metrics": {
+      "additionalProperties": false,
+      "properties": {
+        "age_days": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "comments": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "likes": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "subscriber_count": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "views": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "views_per_day": {
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "views"
+      ],
+      "type": "object"
+    },
+    "reference": {
+      "additionalProperties": false,
+      "properties": {
+        "checksum": {
+          "$ref": "#/$defs/checksum"
+        },
+        "location": {
+          "$ref": "#/$defs/portable_location"
+        },
+        "reference_id": {
+          "$ref": "#/$defs/stable_id"
+        },
+        "reference_type": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "reference_id",
+        "reference_type"
+      ],
+      "type": "object"
+    },
+    "schema_version": {
+      "pattern": "^[1-9][0-9]*\\.[0-9]+\\.[0-9]+$",
+      "type": "string"
+    },
+    "stable_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+      "type": "string"
+    },
+    "utc_timestamp": {
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$",
+      "type": "string"
+    }
+  },
+  "$id": "https://research-system.local/schemas/channel_profile/1.0.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Canonical Research System contract owned by Content Development.",
+  "properties": {
+    "audience_profile": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "channel_candidate_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "channel_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "channel_learning_reference": {
+      "$ref": "#/$defs/portable_location"
+    },
+    "channel_name": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "channel_status": {
+      "enum": [
+        "IDEA",
+        "RESEARCHING",
+        "INCUBATING",
+        "ACTIVE_TEST",
+        "VALIDATED",
+        "SCALING",
+        "HOLD",
+        "RETIRED"
+      ],
+      "type": "string"
+    },
+    "competitor_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "content_format": {
+      "additionalProperties": false,
+      "properties": {
+        "format_type": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "target_duration_max_seconds": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "target_duration_min_seconds": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "visual_style_reference": {
+          "$ref": "#/$defs/portable_location"
+        }
+      },
+      "required": [
+        "format_type",
+        "target_duration_min_seconds",
+        "target_duration_max_seconds",
+        "visual_style_reference"
+      ],
+      "type": "object"
+    },
+    "content_project_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "created_at": {
+      "$ref": "#/$defs/utc_timestamp"
+    },
+    "current_sprint": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "current_topic_cluster": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "domain_profile": {
+      "$ref": "#/$defs/domain_profile_ref"
+    },
+    "legacy_extra_fields": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "market_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "portfolio_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "production_profile_reference": {
+      "$ref": "#/$defs/portable_location"
+    },
+    "provenance": {
+      "items": {
+        "$ref": "#/$defs/provenance_entry"
+      },
+      "type": "array"
+    },
+    "research_run_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "schema_name": {
+      "const": "channel_profile"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_artifact": {
+      "$ref": "#/$defs/portable_location"
+    },
+    "source_module": {
+      "enum": [
+        "Shared Core",
+        "Market Discovery",
+        "Competitor Research",
+        "Topic Decision",
+        "Content Development",
+        "Production Handoff"
+      ],
+      "type": "string"
+    },
+    "target_country": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "target_language": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "topic_candidate_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "updated_at": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "video_id": {
+      "$ref": "#/$defs/stable_id"
+    },
+    "workflow_version": {
+      "$ref": "#/$defs/schema_version"
+    }
+  },
+  "required": [
+    "schema_name",
+    "schema_version",
+    "created_at",
+    "channel_id",
+    "channel_name",
+    "channel_status",
+    "domain_profile",
+    "target_language",
+    "target_country",
+    "content_format",
+    "workflow_version"
+  ],
+  "title": "channel_profile",
+  "type": "object"
+}

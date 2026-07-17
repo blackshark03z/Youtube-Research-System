@@ -1,0 +1,76 @@
+{
+  "candidate_status": "APPROVED_FOR_RESEARCH",
+  "channel_id": "channel_alpha",
+  "created_at": "2026-07-17T12:00:00Z",
+  "decision_state": {
+    "decided_at": null,
+    "machine_recommendation": "PRODUCE",
+    "operator_reason": null,
+    "operator_verdict": null
+  },
+  "demand_anchor": "ancient harbor engineering",
+  "demand_anchor_audit": {
+    "demand_anchor": "ancient harbor engineering",
+    "replacement_anchor": null,
+    "thumbnail_keeps_anchor": true,
+    "title_keeps_anchor": true,
+    "why_replacement_is_stronger": null
+  },
+  "domain_profile": {
+    "domain_profile_id": "history_general",
+    "domain_profile_version": "1.0.0",
+    "domain_type": "history",
+    "profile_location": "domain_profiles/history_general/domain_profile.json"
+  },
+  "evidence_summary": "Three channels show above-baseline demand around harbor engineering.",
+  "hard_gate_failures": [],
+  "observed_evidence": {
+    "cross_channel_count": 3,
+    "public_demand_metrics": {
+      "median_outlier": 1.8
+    },
+    "supporting_channels": [
+      "channel_competitor_001"
+    ],
+    "supporting_video_candidates": [
+      "video_candidate_001"
+    ]
+  },
+  "one_sentence_premise": "A concrete harbor mechanism reveals how logistics shaped imperial power.",
+  "schema_name": "topic_candidate",
+  "schema_version": "1.0.0",
+  "strategic_assessment": {
+    "cold_audience_comprehension": {
+      "rating": "PASS"
+    },
+    "concrete_action_or_consequence": {
+      "rating": "PASS"
+    },
+    "first_15_second_deliverability": {
+      "rating": "PASS"
+    },
+    "human_consequence": {
+      "rating": "PASS"
+    },
+    "mobile_readability_hypothesis": {
+      "rating": "PASS"
+    },
+    "one_image_conflict": {
+      "rating": "PASS"
+    },
+    "originality_room": {
+      "rating": "PASS"
+    },
+    "production_complexity": {
+      "rating": "PASS"
+    },
+    "researchability": {
+      "rating": "PASS"
+    },
+    "specific_information_gap": {
+      "rating": "PASS"
+    }
+  },
+  "topic_candidate_id": "topic_candidate_001",
+  "topic_label": "The harbor machine that moved an empire"
+}

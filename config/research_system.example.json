@@ -1,0 +1,9 @@
+{
+  "api_timeout_seconds": 30,
+  "retry_attempts": 4,
+  "retry_backoff_seconds": 2.0,
+  "cache_dir": "cache/youtube",
+  "cache_enabled": true,
+  "user_agent": "research-system/0.1.0"
+}
+

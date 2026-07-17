@@ -1,0 +1,52 @@
+{
+  "channel_id": "channel_alpha",
+  "channel_records": [
+    {
+      "artifact_id": "competitor_channel_001",
+      "artifact_type": "competitor_channel_record",
+      "checksum": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "created_at": "2026-07-17T12:00:00Z",
+      "producer": "Research System",
+      "schema_version": "1.0.0",
+      "storage_location": "datasets/competitor_dataset_001/channels/UCCHANNEL001.json"
+    }
+  ],
+  "collected_at": "2026-07-17T12:00:00Z",
+  "collection_policy": {
+    "date_range_end": "2026-07-17T12:00:00Z",
+    "date_range_start": "2025-07-17T00:00:00Z",
+    "livestream_exclusion": "exclude active and archived livestreams",
+    "long_form_definition": "duration >= 240 seconds",
+    "shorts_exclusion": "exclude videos identified as Shorts",
+    "snapshot_policy": "one immutable snapshot per run",
+    "source_restrictions": [
+      "public YouTube Data API fields only"
+    ]
+  },
+  "competitor_dataset_id": "competitor_dataset_001",
+  "created_at": "2026-07-17T12:00:00Z",
+  "dataset_version": "1.0.0",
+  "exclusion_policy": {
+    "rules": [
+      "exclude unavailable videos"
+    ]
+  },
+  "missing_data": [],
+  "public_data_only_disclaimer": "Metrics are public observations and are not CTR or retention.",
+  "research_run_id": "run_dataset_20260717_001",
+  "schema_name": "competitor_dataset_manifest",
+  "schema_version": "1.0.0",
+  "thumbnail_references": [],
+  "transcript_references": [],
+  "video_records": [
+    {
+      "artifact_id": "competitor_video_001",
+      "artifact_type": "competitor_video_record",
+      "checksum": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "created_at": "2026-07-17T12:00:00Z",
+      "producer": "Research System",
+      "schema_version": "1.0.0",
+      "storage_location": "datasets/competitor_dataset_001/videos/YOUTUBE123.json"
+    }
+  ]
+}

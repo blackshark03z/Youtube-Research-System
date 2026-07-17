@@ -1,0 +1,22 @@
+{
+  "created_at": "2026-07-17T12:00:00Z",
+  "decided_at": "2026-07-17T12:00:00Z",
+  "decision_reason": "Evidence is sufficient and the premise is clear for a cold audience.",
+  "decision_record_id": "decision_001",
+  "failed_hard_gates": [],
+  "hard_gate_results": {
+    "demand_anchor": true,
+    "researchability": true
+  },
+  "machine_recommendation": "PRODUCE",
+  "next_action": "Create content project",
+  "operator_id": "operator_primary",
+  "operator_verdict": "PRODUCE",
+  "risk_notes": [],
+  "schema_name": "topic_decision_record",
+  "schema_version": "1.0.0",
+  "selected_competitor_references": [
+    "competitor_reference_001"
+  ],
+  "topic_candidate_id": "topic_candidate_001"
+}

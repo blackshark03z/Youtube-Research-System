@@ -1,0 +1,24 @@
+{
+  "channel_id": "channel_alpha",
+  "channel_name": "Channel Alpha",
+  "channel_status": "RESEARCHING",
+  "content_format": {
+    "format_type": "long_form_documentary",
+    "target_duration_max_seconds": 1200,
+    "target_duration_min_seconds": 600,
+    "visual_style_reference": "profiles/visual/documentary.json"
+  },
+  "created_at": "2026-07-17T12:00:00Z",
+  "domain_profile": {
+    "domain_profile_id": "history_general",
+    "domain_profile_version": "1.0.0",
+    "domain_type": "history",
+    "profile_location": "domain_profiles/history_general/domain_profile.json"
+  },
+  "schema_name": "channel_profile",
+  "schema_version": "1.0.0",
+  "target_country": "US",
+  "target_language": "en",
+  "unexpected_field": "must reject",
+  "workflow_version": "1.0.0"
+}

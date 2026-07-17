@@ -1,0 +1,18 @@
+{
+  "baseline_id": "baseline_empty",
+  "baseline_video_count": 0,
+  "baseline_video_ids": [],
+  "computed_at": "2026-07-17T12:00:00Z",
+  "created_at": "2026-07-17T12:00:00Z",
+  "duration_band": {
+    "max_seconds": 1200,
+    "min_seconds": 600
+  },
+  "format_rule": "long_form",
+  "median_views": 0,
+  "metric_method_version": "1.0.0",
+  "schema_name": "channel_baseline",
+  "schema_version": "1.0.0",
+  "target_video_id": "YOUTUBE123",
+  "youtube_channel_id": "UCCHANNEL001"
+}
