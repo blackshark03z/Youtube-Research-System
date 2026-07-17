@@ -31,5 +31,19 @@ Canonical snapshots were read-only. No source file below was modified.
 - Retry counts were expressed differently. Shared Core defines `max_attempts` as total attempts, not retries after the first request.
 - Duration parsers varied in malformed-input behavior. Shared Core rejects malformed input instead of returning zero.
 - Atomic storage donors ranged from simple replacement to a full workflow transaction engine. Shared Core retains atomic replacement and optional fsync, while the Collector transaction/recovery workflow remains owned by Content Development.
-- API key rotation exists only in the Competitor Dataset donor. It is not silently removed from that tool and will be addressed by a future wrapper/client-pool adapter; the Phase 3 low-level client supports one explicit key.
+- API key rotation existed only in the Competitor Dataset donor during Phase 3. Phase 4 adds a bounded Shared Core pool around the unchanged single-key client; business modules do not implement their own rotation.
 
+## Phase 4 Business Extraction
+
+| Canonical path and function | Source behavior retained | Target | Proof |
+|---|---|---|---|
+| `standalone_scripts/youtube_topic_opportunity_scan.py`: `main` | Multi-query search, date/min-duration filters, first-seen dedupe, baseline assembly, ranking and files | `discovery/topic_scan/service.py`: `collect_topic_rows`, output adapters | exact Topic parity test |
+| Same: `batch_videos`, `batch_channels`, `recent_upload_ids` | Batch size/order and single-page upload request | Topic service private API helpers using injected Shared client | parity and edge tests |
+| Same: `video_format`, score block | `<180` SHORT rule, same-format median, outlier, VPD, views/subscriber, score weights and rounding | Topic service only; not Shared Core | exact Topic parity test |
+| `standalone_scripts/youtube_competitor_probe.py`: `extract_video_id` | Raw/watch/short/embed/live ID forms | `video_probe/service.py`: `extract_video_id` | URL/invalid tests and parity |
+| Same: `find_video_by_query`, `get_*` | First relevance result, target/channel/uploads fetch, upload order | Probe service with injected Shared client | parity test |
+| Same: `normalize_video`, baseline block | Age, duration, VPD, target exclusion, all-upload median and outlier | Probe service only | exact Probe parity test |
+| Both: `load_api_key`, `api_get` | Compatible inputs and API request semantics | Shared `key_pool.py`, `client.py`, config/retry | key-pool and client tests |
+| Both: file writes | Legacy BOM/newline/name/order; canonical atomic output | Shared atomic storage plus business exporters | byte parity and storage tests |
+
+Intentional business changes: none. New canonical adapters add schema records/manifests without altering compatibility behavior.

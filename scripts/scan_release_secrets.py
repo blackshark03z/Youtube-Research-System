@@ -16,9 +16,13 @@ PATTERNS = {
 }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    roots = [Path(value).resolve() for value in (argv if argv is not None else sys.argv[1:])] or [ROOT]
     findings: list[str] = []
-    for path in sorted(ROOT.rglob("*")):
+    paths = []
+    for root in roots:
+        paths.extend([root] if root.is_file() else root.rglob("*"))
+    for path in sorted(paths):
         if not path.is_file() or path.name in SKIP_FILES or any(part in SKIP_DIRS for part in path.parts):
             continue
         if path.suffix.lower() in {".pyc", ".zip", ".png", ".jpg", ".jpeg"}:
@@ -29,7 +33,7 @@ def main() -> int:
             continue
         for name, pattern in PATTERNS.items():
             if pattern.search(text):
-                findings.append(f"{path.relative_to(ROOT).as_posix()}: {name}")
+                findings.append(f"{path}: {name}")
     if findings:
         print("\n".join(findings))
         return 1
@@ -39,4 +43,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

@@ -43,6 +43,11 @@ def atomic_write_text(path: Path | str, text: str, *, fsync: bool = False) -> No
     atomic_write_bytes(path, text.encode("utf-8"), fsync=fsync)
 
 
+def atomic_write_native_text(path: Path | str, text: str, *, fsync: bool = False) -> None:
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    atomic_write_bytes(path, normalized.replace("\n", os.linesep).encode("utf-8"), fsync=fsync)
+
+
 def atomic_write_json(path: Path | str, value: Any, *, fsync: bool = False) -> None:
     atomic_write_text(path, deterministic_dumps(value), fsync=fsync)
 
@@ -67,4 +72,3 @@ def recover_atomic_temps(path: Path | str) -> list[Path]:
             candidate.unlink()
             removed.append(candidate)
     return removed
-

@@ -8,6 +8,7 @@ from ..time.utc import parse_utc
 
 
 _DURATION = re.compile(r"^P(?:(?P<days>\d+)D)?(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:(?P<seconds>\d+)S)?)?$")
+_LEGACY_DURATION = re.compile(r"P(?:(?P<days>\d+)D)?T?(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:(?P<seconds>\d+)S)?")
 
 
 def duration_to_seconds(value: str) -> int:
@@ -23,6 +24,20 @@ def format_duration(seconds: int) -> str:
     hours, remainder = divmod(seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes:02d}:{seconds:02d}"
+
+
+def legacy_duration_to_seconds(value: str) -> int:
+    match = _LEGACY_DURATION.fullmatch(value or "")
+    if not match:
+        return 0
+    parts = {name: int(number or 0) for name, number in match.groupdict().items()}
+    return parts["days"] * 86400 + parts["hours"] * 3600 + parts["minutes"] * 60 + parts["seconds"]
+
+
+def legacy_format_duration(seconds: int) -> str:
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
 
 
 def parse_datetime(value: str) -> datetime:
@@ -53,4 +68,3 @@ def extract_video_id(value: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_-]{6,32}", candidate):
         raise ValueError("could not extract a valid YouTube video ID")
     return candidate
-

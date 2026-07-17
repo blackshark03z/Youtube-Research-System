@@ -18,7 +18,9 @@ class ImportCliSmokeTests(unittest.TestCase):
             "research_system.shared.config",
             "research_system.shared.youtube_api",
             "research_system.discovery",
+            "research_system.discovery.topic_scan",
             "research_system.competitor_research",
+            "research_system.competitor_research.video_probe",
             "research_system.topic_decision",
             "research_system.content_development",
             "research_system.production_handoff",
@@ -31,7 +33,7 @@ class ImportCliSmokeTests(unittest.TestCase):
         env = dict(os.environ)
         env["PYTHONPATH"] = str(ROOT / "src")
         result = subprocess.run([sys.executable, "-m", "research_system", "--version"], cwd=ROOT, env=env, capture_output=True, text=True, check=True)
-        self.assertEqual("0.1.0", result.stdout.strip())
+        self.assertEqual("0.2.0", result.stdout.strip())
 
     def test_03_status_entry_point(self):
         env = dict(os.environ)
@@ -39,10 +41,31 @@ class ImportCliSmokeTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-m", "research_system", "status"], cwd=ROOT, env=env, capture_output=True, text=True, check=True)
         payload = json.loads(result.stdout)
         self.assertEqual("READY", payload["shared_core_readiness"])
-        self.assertEqual("NOT_MIGRATED", payload["modules"]["market_discovery"])
+        self.assertEqual("READY", payload["modules"]["market_discovery"]["topic_scan"])
+        self.assertEqual("READY", payload["modules"]["competitor_research"]["video_probe"])
+        self.assertEqual("NOT_MIGRATED", payload["modules"]["market_discovery"]["remaining"])
         self.assertEqual("NOT_MIGRATED", payload["modules"]["production_handoff"])
+
+    def test_04_phase4_cli_help(self):
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(ROOT / "src")
+        commands = (
+            [sys.executable, "-m", "research_system", "discover", "topic-scan", "--help"],
+            [sys.executable, "-m", "research_system", "competitor", "video-probe", "--help"],
+        )
+        for command in commands:
+            result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)
+            self.assertEqual(0, result.returncode)
+            self.assertIn("--output-dir", result.stdout)
+            self.assertIn("--anchor-time", result.stdout)
+
+    def test_05_missing_key_has_nonzero_exit_and_no_secret_echo(self):
+        env = {key: value for key, value in os.environ.items() if key not in {"YOUTUBE_API_KEY", "YOUTUBE_API_KEYS"}}
+        env["PYTHONPATH"] = str(ROOT / "src")
+        result = subprocess.run([sys.executable, "-m", "research_system", "discover", "topic-scan", "--query", "fixture"], cwd=ROOT, env=env, capture_output=True, text=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("key pool", result.stderr)
 
 
 if __name__ == "__main__":
     unittest.main()
-
