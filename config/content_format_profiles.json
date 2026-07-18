@@ -1,0 +1,45 @@
+{
+  "schema": "research-content-format-profiles/v1",
+  "profiles": {
+    "LONG_FORM": {
+      "target_duration_minutes": {
+        "minimum": 8,
+        "maximum": 12
+      },
+      "minimum_duration_minutes": 8,
+      "target_narration_words": {
+        "minimum": 1200,
+        "maximum": 1800
+      },
+      "minimum_narration_words": 1100,
+      "minimum_chapters": 5,
+      "recommended_chapters": {
+        "minimum": 5,
+        "maximum": 8
+      },
+      "default_estimated_speaking_rate_wpm": 150
+    },
+    "SHORT_FORM": {
+      "target_duration_seconds": {
+        "minimum": 45,
+        "maximum": 90
+      },
+      "minimum_duration_seconds": 30,
+      "target_narration_words": {
+        "minimum": 75,
+        "maximum": 225
+      },
+      "minimum_narration_words": 1,
+      "minimum_chapters": 0,
+      "recommended_chapters": {
+        "minimum": 0,
+        "maximum": 3
+      },
+      "default_estimated_speaking_rate_wpm": 150,
+      "explicit_selection_required": true
+    },
+    "CUSTOM": {
+      "explicit_thresholds_required": true
+    }
+  }
+}

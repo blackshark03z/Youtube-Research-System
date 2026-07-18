@@ -9,6 +9,7 @@ from ...shared.storage.atomic import atomic_write_json, read_json
 from ...shared.time.utc import UtcClock
 from ..exporters import write_artifact
 from ..projects.manifest import load_manifest
+from ...production_package.format_contract import require_format_contract
 from .locking import enforce_package_lock
 from .validation import validate_package
 
@@ -46,6 +47,8 @@ def create_package(
 ) -> dict[str, Any]:
     registry = registry or SchemaRegistry.from_repository()
     project = load_manifest(project_dir)
+    if approval_status == "APPROVED":
+        require_format_contract(project_dir)
     now = (clock or UtcClock()).now_iso()
     package = {
         "schema_name": "locked_package_reference",

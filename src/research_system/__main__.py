@@ -26,6 +26,14 @@ from .content_development.cli import (
 )
 from .production_handoff.cli import add_arguments as add_handoff_arguments
 from .production_handoff.cli import execute as execute_handoff
+from .production_package.cli import (
+    add_export_arguments as add_package_export_arguments,
+    add_format_select_arguments,
+    add_validate_arguments as add_package_validate_arguments,
+    execute_export as execute_package_export,
+    execute_format_select,
+    execute_validate as execute_package_validate,
+)
 from .shared.schemas.registry import SchemaRegistry
 from .version import __version__
 
@@ -65,6 +73,14 @@ def build_parser() -> argparse.ArgumentParser:
     handoff_commands = handoff.add_subparsers(dest="handoff_command", required=True)
     export = handoff_commands.add_parser("export", help="Export exactly three validated handoff files.")
     add_handoff_arguments(export)
+    package = commands.add_parser("package", help="Validate and export operator-facing Production Packages.")
+    package_commands = package.add_subparsers(dest="package_command", required=True)
+    format_select = package_commands.add_parser("format-select", help="Select an explicit content format contract.")
+    add_format_select_arguments(format_select)
+    package_validate = package_commands.add_parser("validate", help="Validate format, duration, package and handoff gates.")
+    add_package_validate_arguments(package_validate)
+    package_export = package_commands.add_parser("export", help="Export a validated package to operator_outputs.")
+    add_package_export_arguments(package_export)
     return parser
 
 
@@ -112,6 +128,12 @@ def main(argv: list[str] | None = None) -> int:
             return execute_validate(args)
         if args.command == "handoff" and args.handoff_command == "export":
             return execute_handoff(args)
+        if args.command == "package" and args.package_command == "format-select":
+            return execute_format_select(args)
+        if args.command == "package" and args.package_command == "validate":
+            return execute_package_validate(args)
+        if args.command == "package" and args.package_command == "export":
+            return execute_package_export(args)
         print(json.dumps(status_payload(), indent=2, sort_keys=True))
         return 0
     except Exception as exc:

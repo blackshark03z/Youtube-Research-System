@@ -17,6 +17,7 @@ from .content_development.retention.service import write_retention_outline
 from .content_development.service import finalize_content
 from .content_development.workspace.service import create_channel
 from .production_handoff.service import export_handoff
+from .production_package.format_contract import select_content_format
 from .shared.schemas.registry import SchemaRegistry
 from .shared.storage.atomic import atomic_write_json
 from .shared.time.utc import UtcClock
@@ -125,6 +126,7 @@ def run_offline_flow(
         clock=FIXED_CLOCK,
     )
     project_dir = root / manifest["workspace_location"]
+    select_content_format(project_dir, profile="SHORT_FORM")
     transition_project(project_dir, "RESEARCHING", clock=FIXED_CLOCK)
     write_research_pack(
         project_dir,
@@ -154,7 +156,7 @@ def run_offline_flow(
         project_dir,
         package_version="1.0.0",
         primary_title="The Harbor Machine That Moved an Empire",
-        thumbnail_concept="Ancient crane lifting cargo over a crowded harbor",
+        thumbnail_concept="Ancient crane lifting cargo over a crowded harbor. Overlay: HARBOR?",
         package_promise="Show how harbor logistics moved an empire",
         first_15_second_proof="A crane lifts a massive cargo block",
         demand_anchor="harbor logistics",
@@ -166,7 +168,9 @@ def run_offline_flow(
     write_retention_outline(project_dir, "# Retention Outline\n\n0-5: action\n5-15: package proof\n15-30: central question\n")
     write_narration(
         project_dir,
-        "Harbor logistics shaped imperial power. A crane lifts cargo and reveals the human cost.\n",
+        "Harbor logistics shaped imperial power. "
+        + "Evidence supports the documented mechanism and its human consequences. " * 20
+        + "A crane lifts cargo and reveals the human cost.\n",
         package=package,
     )
     run_red_team(project_dir, forbidden_claim_statuses={"FALSE"}, operator_warning_override=True)

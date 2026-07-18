@@ -8,6 +8,7 @@ from ..shared.paths.portable import normalize_relative_path
 from ..shared.schemas.registry import SchemaRegistry
 from ..shared.time.utc import UtcClock
 from ..shared.validation.policies import validate_instance
+from ..production_package.format_contract import evaluate_format_duration
 from .exporters import export_three_files
 from .integrity import evaluate_integrity
 from .validation import validate_handoff
@@ -40,6 +41,9 @@ def export_handoff(
     target = exports_root / f"v{version}"
     portable_target = f"{export_relative_root}/v{version}"
     checks, reasons, context = evaluate_integrity(project_dir)
+    format_report = evaluate_format_duration(project_dir)
+    if format_report["validation_verdict"] != "PASS":
+        reasons = [*reasons, *[item["code"] for item in format_report["validation_failures"]]]
     project = context["project"]
     package = context["package"]
     now = (clock or UtcClock()).now_iso()

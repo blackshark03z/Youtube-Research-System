@@ -16,6 +16,7 @@ from research_system.content_development.service import finalize_content
 from research_system.content_development.workspace.service import create_channel
 from research_system.shared.time.utc import UtcClock
 from research_system.topic_decision.service import decide_topic
+from research_system.production_package.format_contract import select_content_format
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -97,7 +98,9 @@ def create_fixture_project(
         created_at="2026-07-17T12:00:00+00:00",
         clock=FIXED_CLOCK,
     )
-    return root / manifest["workspace_location"], manifest
+    project_dir = root / manifest["workspace_location"]
+    select_content_format(project_dir, profile="SHORT_FORM")
+    return project_dir, manifest
 
 
 def evidence_entry(project_id: str, status: str = "VERIFIED", *, sources: bool = True) -> dict[str, Any]:
@@ -126,7 +129,7 @@ def build_ready_project(root: Path) -> tuple[Path, dict[str, Any], dict[str, Any
         project_dir,
         package_version="1.0.0",
         primary_title="The Harbor Machine That Moved an Empire",
-        thumbnail_concept="Ancient crane over a crowded harbor",
+        thumbnail_concept="Ancient crane over a crowded harbor. Overlay: HARBOR?",
         package_promise="Show how harbor logistics moved an empire",
         first_15_second_proof="A crane lifts a massive cargo block",
         demand_anchor="harbor logistics",
@@ -138,7 +141,9 @@ def build_ready_project(root: Path) -> tuple[Path, dict[str, Any], dict[str, Any
     write_retention_outline(project_dir, "# Retention Outline\n\n0-5 action\n5-15 proof\n15-30 question\n")
     write_narration(
         project_dir,
-        "Harbor logistics shaped imperial power. A crane lifts cargo and reveals the human cost.\n",
+        "Harbor logistics shaped imperial power. "
+        + "Evidence supports the documented mechanism and its human consequences. " * 20
+        + "A crane lifts cargo and reveals the human cost.\n",
         package=package,
     )
     assert run_red_team(project_dir, forbidden_claim_statuses={"FALSE"}, operator_warning_override=True)["status"] == "PASS"

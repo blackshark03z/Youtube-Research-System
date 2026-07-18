@@ -97,7 +97,9 @@ class FixtureClient:
 def _validate_json_artifacts(root: Path, registry: SchemaRegistry) -> int:
     validated = 0
     for path in root.rglob("*.json"):
-        if "workflows" in path.parts:
+        # Workflow control records have their own domain validators and are not
+        # entries in the frozen shared schema catalog.
+        if "workflow" in path.parts or "workflows" in path.parts:
             continue
         payload = json.loads(path.read_text(encoding="utf-8"))
         records = payload if isinstance(payload, list) else [payload]

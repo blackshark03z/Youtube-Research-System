@@ -1,32 +1,18 @@
-# RESEARCH
+# Research System
 
-RESEARCH is the internal operator system for moving from market evidence to a validated production handoff.
+Research System v1.0.0 MVP converts market and competitor evidence into a validated operator Production Package. Its boundary is:
 
-The operator workflow is: select a portfolio/channel, collect market and competitor evidence, record PRODUCE/HOLD/REJECT, create a content project, complete and validate the package, then export exactly:
+`Research -> Evidence -> Creative Package -> Narration -> Red-Team -> Operator Review -> Production Package -> END`
 
-- `content.md`
-- `publishing_package.md`
-- `production_handoff.json`
-
-## Start
+## Quick Start
 
 ```text
-python -m venv .venv
-.venv\Scripts\python -m pip install .
-.venv\Scripts\python -m research_system status
+python -m research_system status
+python -m research_system package format-select --project-dir <project> --profile LONG_FORM
+python -m research_system package validate --project-dir <project> --handoff-dir <handoff-vN>
+python -m research_system package export --project-dir <project> --handoff-dir <handoff-vN> --output-dir <operator-output>
 ```
 
-See `docs/QUICKSTART.md`, `docs/OPERATOR_PLAYBOOK.md`, and `docs/CLI_REFERENCE.md`.
+The canonical three-file handoff remains `content.md`, `publishing_package.md`, and `production_handoff.json` schema 1.0.0. Duration details are Research-side review/validation sidecars, preserving YouTube Auto importer compatibility.
 
-## Validate
-
-```text
-powershell -ExecutionPolicy Bypass -File .\scripts\run_all_tests.ps1
-powershell -ExecutionPolicy Bypass -File .\scripts\run_phase7_offline_acceptance.ps1
-```
-
-All default acceptance runs offline. Live YouTube checks run only when `YOUTUBE_API_KEY` or `YOUTUBE_API_KEYS` is supplied at runtime.
-
-## Boundaries
-
-This is an internal release. YouTube Auto remains an unchanged external Production System. Learning System, TTS, image generation, rendering, upload automation, analytics ingestion, and public publication are not included.
+YouTube Auto is external manual production. Learning begins only after publication. No MVP command generates audio, images, subtitles, video, upload or analytics.

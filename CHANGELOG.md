@@ -42,3 +42,12 @@
 - Added Shared Core configuration, secret safety, API transport, retry, pagination, parsing, time, paths, identity, schema registry, validation, serialization, storage, cache, manifests, and logging.
 - Added 23 frozen schema contracts and provenance/checksum catalog.
 - Added offline unit, contract, compatibility, and smoke tests.
+
+## 1.0.0 - Research System MVP
+
+- Added required LONG_FORM, SHORT_FORM and CUSTOM format contracts.
+- Added deterministic duration, word-count and chapter validation.
+- Added fail-closed operator package validation/export with review, provenance and checksums.
+- Preserved the canonical three-file handoff and YouTube Auto compatibility.
+- Closed Pilot 01 as technical integration history not for publication.
+- Documented Research, Production and Learning boundaries.
