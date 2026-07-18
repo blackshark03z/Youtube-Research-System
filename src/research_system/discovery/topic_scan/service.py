@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
-from ...shared.identity.ids import deterministic_id
+from ...shared.identity.ids import deterministic_id, validate_stable_id
 from ...shared.manifests import artifact_entry, build_research_run_manifest
 from ...shared.parsing.common import legacy_duration_to_seconds, legacy_format_duration, safe_int
 from ...shared.schemas import SchemaRegistry
@@ -274,8 +274,17 @@ def write_canonical_outputs(rows: list[dict[str, Any]], options: TopicScanOption
     output_dir.mkdir(parents=True, exist_ok=True)
     created_at = to_utc_iso(anchor)
     run_id = deterministic_id("run_topic_scan", created_at, *options.queries)
-    videos = [_video_candidate(row, run_id, created_at) for row in rows]
-    topics = [_topic_candidate(row, video, run_id, created_at) for row, video in zip(rows, videos)]
+    accepted_rows: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for row in rows:
+        try:
+            validate_stable_id(row["video_id"])
+        except ValueError:
+            warnings.append(f"VIDEO_ID_OUTSIDE_SCHEMA_1_0_0:{row['video_id']}")
+            continue
+        accepted_rows.append(row)
+    videos = [_video_candidate(row, run_id, created_at) for row in accepted_rows]
+    topics = [_topic_candidate(row, video, run_id, created_at) for row, video in zip(accepted_rows, videos)]
     registry = SchemaRegistry.from_repository()
     for video in videos:
         validate_instance(registry, "video_candidate", video)
@@ -294,8 +303,8 @@ def write_canonical_outputs(rows: list[dict[str, Any]], options: TopicScanOption
         domain_profile={"domain_profile_id": "general_default", "domain_profile_version": "1.0.0", "domain_type": "general", "profile_location": "domain_profiles/general_default/domain_profile.json"},
         run_type="TOPIC_SCAN", started_at=created_at, completed_at=created_at, workflow_version="1.0.0",
         input_parameters={"results": options.results, "recent": options.recent, "published_days": options.published_days, "min_duration": options.min_duration},
-        source_queries=list(options.queries), output_artifacts=artifacts, run_status="COMPLETED", deterministic_anchor_time=created_at,
-        tool_version=f"research-system/{__version__}", schema_versions={"video_candidate": "1.0.0", "topic_candidate": "1.0.0"}, warnings=[],
+        source_queries=list(options.queries), output_artifacts=artifacts, run_status="PARTIAL" if warnings else "COMPLETED", deterministic_anchor_time=created_at,
+        tool_version=f"research-system/{__version__}", schema_versions={"video_candidate": "1.0.0", "topic_candidate": "1.0.0"}, warnings=warnings,
         cache_policy={"mode": "DISABLED"}, source_lineage=[{"source_id": deterministic_id("query", query), "source_type": "youtube_search"} for query in options.queries],
         source_module="Market Discovery", error_summary=None,
     )

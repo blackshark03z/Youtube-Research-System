@@ -39,6 +39,8 @@ DOC_FILES = (
     "TROUBLESHOOTING.md",
     "BACKUP_AND_RECOVERY.md",
     "RELEASE_NOTES_v0.5.0.md",
+    "RELEASE_NOTES_v0.5.1.md",
+    "PHASE_PATCH_ACCEPTANCE_v0.5.1.md",
     "INTERNAL_LICENSE_STATUS.md",
     "TEST_REPORT_PHASE7.md",
     "SECRET_SCAN_REPORT_PHASE7.md",
@@ -65,7 +67,7 @@ SCRIPT_FILES = (
     "validate_phase7_outputs.py",
 )
 SKIP_NAMES = {".git", ".venv", "__pycache__", ".pytest_cache", "build", "dist", ".live_acceptance"}
-FORBIDDEN_FILES = {".env", "youtube_api_key.txt", "youtube_oauth_client.json"}
+FORBIDDEN_FILES = {".env", "youtube_api_key.txt", "youtube_api_keys.env", "youtube_oauth_client.json"}
 FORBIDDEN_TEXT = ("C:\\Users\\ADMIN", "D:\\Youtube", "/mnt/data/")
 
 
@@ -118,11 +120,12 @@ def build(args: argparse.Namespace) -> dict[str, str]:
     source = args.source.resolve()
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    zip_path = output / "research_system_v0.5.0_internal.zip"
+    release_slug = args.release_version.replace(".", "_")
+    zip_path = output / f"research_system_v{args.release_version}_internal.zip"
     if zip_path.exists():
         raise FileExistsError(zip_path)
-    with tempfile.TemporaryDirectory(prefix="research-system-v0.5.0-") as temporary:
-        stage = Path(temporary) / "research_system_v0.5.0_internal"
+    with tempfile.TemporaryDirectory(prefix=f"research-system-v{args.release_version}-") as temporary:
+        stage = Path(temporary) / f"research_system_v{release_slug}_internal"
         stage.mkdir()
         for name in TOP_LEVEL_FILES:
             shutil.copy2(source / name, stage / name)
@@ -141,7 +144,7 @@ def build(args: argparse.Namespace) -> dict[str, str]:
         (stage / "CHECKSUM_MANIFEST_PHASE7.txt").write_text("\n".join(checksum_lines) + "\n", encoding="utf-8", newline="\n")
         manifest = {
             "release_name": "Research System Internal Release",
-            "release_version": "0.5.0",
+            "release_version": args.release_version,
             "release_status": "INTERNAL",
             "git_commit": args.git_commit,
             "git_tag": args.git_tag,
@@ -194,6 +197,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Build the whitelisted internal Research System release.")
     parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--release-version", default="0.5.1")
     parser.add_argument("--git-commit", required=True)
     parser.add_argument("--git-tag", required=True)
     parser.add_argument("--test-summary", default="207 fast + 39 subtests; 4 slow; Phase 7 acceptance PASS")

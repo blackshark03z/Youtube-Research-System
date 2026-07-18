@@ -31,6 +31,25 @@ class HiddenSubscriberClient(FixtureClient):
         return super().get(resource, **params)
 
 
+class LeadingDashVideoIdClient(FixtureClient):
+    video_id = "-SZI9tVtYLg"
+
+    def get(self, resource, **params):
+        if resource == "search":
+            return {
+                "items": [
+                    {"id": {"videoId": self.video_id}, "snippet": VIDEOS[TARGET_ID]["snippet"]},
+                    {"id": {"videoId": TARGET_ID}, "snippet": VIDEOS[TARGET_ID]["snippet"]},
+                ]
+            }
+        payload = super().get(resource, **params)
+        if resource == "videos" and self.video_id in str(params.get("id", "")).split(","):
+            video = copy.deepcopy(VIDEOS[TARGET_ID])
+            video["id"] = self.video_id
+            payload["items"].append(video)
+        return payload
+
+
 class Phase4EdgeCaseTests(unittest.TestCase):
     def test_multi_query_deduplicates_video_and_preserves_lineage(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -67,6 +86,16 @@ class Phase4EdgeCaseTests(unittest.TestCase):
             video = json.loads((output / "video_candidates.json").read_text(encoding="utf-8"))[0]
             self.assertEqual("NONE", video["baseline_confidence"])
             self.assertIsNone(video["derived_metrics"]["outlier_score"])
+
+    def test_schema_incompatible_live_video_id_is_explicit_partial(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir)
+            run_topic_scan(LeadingDashVideoIdClient(), TopicScanOptions(("live-id",)), output, anchor=ANCHOR)
+            videos = json.loads((output / "video_candidates.json").read_text(encoding="utf-8"))
+            manifest = json.loads((output / "research_run_manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual([TARGET_ID], [video["video_id"] for video in videos])
+            self.assertEqual("PARTIAL", manifest["run_status"])
+            self.assertEqual([f"VIDEO_ID_OUTSIDE_SCHEMA_1_0_0:{LeadingDashVideoIdClient.video_id}"], manifest["warnings"])
 
     def test_probe_accepts_full_short_and_raw_video_id(self):
         self.assertEqual(TARGET_ID, extract_video_id(TARGET_ID))

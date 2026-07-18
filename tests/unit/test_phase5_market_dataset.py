@@ -16,7 +16,7 @@ from research_system.competitor_research.dataset import (
     select_transcripts,
 )
 from research_system.discovery.market_scan import MarketScanOptions, QuerySpec, read_query_specs, run_market_scan
-from tests.fixtures.youtube_api_fixture import CHANNEL_ID, FixtureClient
+from tests.fixtures.youtube_api_fixture import CHANNEL_ID, TARGET_ID, VIDEOS, FixtureClient
 
 
 ANCHOR = datetime(2026, 7, 17, 12, tzinfo=timezone.utc)
@@ -92,6 +92,33 @@ def test_market_canonical_outputs_validate_and_reuse_topic_scan(tmp_path: Path) 
     manifest = json.loads((tmp_path / "research_run_manifest.json").read_text(encoding="utf-8"))
     assert manifest["run_type"] == "MARKET_SCAN"
     assert manifest["channel_id"] == "multi_channel"
+
+
+def test_market_schema_incompatible_live_video_id_is_explicit_partial(tmp_path: Path) -> None:
+    class LeadingDashVideoIdClient(FixtureClient):
+        video_id = "-SZI9tVtYLg"
+
+        def get(self, resource: str, **params):
+            if resource == "search":
+                return {
+                    "items": [
+                        {"id": {"videoId": self.video_id}, "snippet": VIDEOS[TARGET_ID]["snippet"]},
+                        {"id": {"videoId": TARGET_ID}, "snippet": VIDEOS[TARGET_ID]["snippet"]},
+                    ]
+                }
+            payload = super().get(resource, **params)
+            if resource == "videos" and self.video_id in str(params.get("id", "")).split(","):
+                video = dict(VIDEOS[TARGET_ID])
+                video["id"] = self.video_id
+                payload["items"].append(video)
+            return payload
+
+    run_market_scan(LeadingDashVideoIdClient(), market_options(), tmp_path, anchor=ANCHOR)
+    videos = json.loads((tmp_path / "video_candidates.json").read_text(encoding="utf-8"))
+    manifest = json.loads((tmp_path / "research_run_manifest.json").read_text(encoding="utf-8"))
+    assert [video["video_id"] for video in videos] == [TARGET_ID]
+    assert manifest["run_status"] == "PARTIAL"
+    assert manifest["warnings"] == ["VIDEO_ID_OUTSIDE_SCHEMA_1_0_0:-SZI9tVtYLg"]
 
 
 def test_market_api_failure_writes_failed_manifest(tmp_path: Path) -> None:

@@ -7,6 +7,7 @@ dist/
 *.egg-info/
 .env
 youtube_api_key.txt
+youtube_api_keys.env
 youtube_oauth_client.json
 secrets/
 cache/

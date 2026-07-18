@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1 - Live Acceptance Patch
+
+- Kept Topic Scan schema-valid when a live YouTube video ID falls outside the frozen stable-ID contract.
+- Recorded excluded source IDs as an explicit partial-run warning instead of aborting the command.
+- Kept schema 1.0.0, formulas, thresholds, scoring, and downstream system boundaries unchanged.
+
 ## 0.5.0 - Phase 7 Internal Release Hardening
 
 - Added clean-install package resources and isolated Windows acceptance.

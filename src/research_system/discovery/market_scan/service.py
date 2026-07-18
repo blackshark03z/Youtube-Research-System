@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
-from ...shared.identity.ids import deterministic_id
+from ...shared.identity.ids import deterministic_id, validate_stable_id
 from ...shared.manifests import artifact_entry, build_research_run_manifest
 from ...shared.parsing.common import legacy_duration_to_seconds, legacy_format_duration, safe_int
 from ...shared.schemas import SchemaRegistry
@@ -407,7 +407,16 @@ def _legacy(result: dict[str, Any], options: MarketScanOptions, output: Path, an
 
 
 def _canonical(result: dict[str, Any], options: MarketScanOptions, output: Path, anchor: datetime, client: ApiClient) -> list[Path]:
-    output.mkdir(parents=True,exist_ok=True); created=to_utc_iso(anchor); run_id=deterministic_id("run_market_scan",created,*(q.query for q in options.queries)); registry=SchemaRegistry.from_repository(); rows=result["rows"]; channel_summary=_channel_summary(rows)
+    output.mkdir(parents=True,exist_ok=True); created=to_utc_iso(anchor); run_id=deterministic_id("run_market_scan",created,*(q.query for q in options.queries)); registry=SchemaRegistry.from_repository()
+    rows=[]; warnings=[]
+    for row in result["rows"]:
+        try:
+            validate_stable_id(row["video_id"])
+        except ValueError:
+            warnings.append(f"VIDEO_ID_OUTSIDE_SCHEMA_1_0_0:{row['video_id']}")
+            continue
+        rows.append(row)
+    channel_summary=_channel_summary(rows)
     markets=[]
     for cluster in _dedupe(q.cluster for q in options.queries):
         group=[r for r in rows if cluster in r["search_clusters"].split(" | ")]; market_id=deterministic_id("market",cluster)
@@ -422,9 +431,9 @@ def _canonical(result: dict[str, Any], options: MarketScanOptions, output: Path,
     paths=[]
     for name,data in (("market_candidates.json",markets),("channel_candidates.json",channel_records),("video_candidates.json",videos)):
         path=output/name;atomic_write_json(path,data);paths.append(path)
-    topic_dir=output/"topic_scan_internal";run_topic_scan(client,TopicScanOptions(tuple(q.query for q in options.queries),results=8,recent=12,published_days=max(1,(anchor-parse_utc(options.published_after)).days),min_duration=options.min_duration_seconds),topic_dir,anchor=anchor);topics=json.loads((topic_dir/"topic_candidates.json").read_text(encoding="utf-8"));topic_path=output/"topic_candidates.json";atomic_write_json(topic_path,topics);paths.append(topic_path)
+    topic_dir=output/"topic_scan_internal";run_topic_scan(client,TopicScanOptions(tuple(q.query for q in options.queries),results=8,recent=12,published_days=max(1,(anchor-parse_utc(options.published_after)).days),min_duration=options.min_duration_seconds),topic_dir,anchor=anchor);topics=json.loads((topic_dir/"topic_candidates.json").read_text(encoding="utf-8"));topic_manifest=json.loads((topic_dir/"research_run_manifest.json").read_text(encoding="utf-8"));warnings.extend(warning for warning in topic_manifest["warnings"] if warning not in warnings);topic_path=output/"topic_candidates.json";atomic_write_json(topic_path,topics);paths.append(topic_path)
     artifacts=[artifact_entry(artifact_id=f"artifact_{p.stem}",artifact_type=p.stem,storage_location=p.name,checksum=sha256_file(p),created_at=created,producer="research_system.discovery.market_scan") for p in paths]
-    manifest=build_research_run_manifest(created_at=created,research_run_id=run_id,channel_id="multi_channel",domain_profile=options.domain_profile or {"domain_profile_id":"general_default","domain_profile_version":"1.0.0","domain_type":"general","profile_location":"domain_profiles/general_default/domain_profile.json"},run_type="MARKET_SCAN",started_at=created,completed_at=created,workflow_version="1.0.0",input_parameters={"orders":list(options.orders),"pages_per_order":options.pages_per_order,"min_duration_seconds":options.min_duration_seconds},source_queries=[q.query for q in options.queries],output_artifacts=artifacts,run_status="COMPLETED",deterministic_anchor_time=created,tool_version=f"research-system/{__version__}",schema_versions={"market_candidate":"1.0.0","channel_candidate":"1.0.0","video_candidate":"1.0.0","topic_candidate":"1.0.0"},warnings=[],cache_policy={"mode":"DISABLED"},source_lineage=[{"source_id":deterministic_id("query",q.query),"source_type":"youtube_search"} for q in options.queries],source_module="Market Discovery",error_summary=None);validate_instance(registry,"research_run_manifest",manifest);mp=output/"research_run_manifest.json";atomic_write_json(mp,manifest);return [mp,*paths]
+    manifest=build_research_run_manifest(created_at=created,research_run_id=run_id,channel_id="multi_channel",domain_profile=options.domain_profile or {"domain_profile_id":"general_default","domain_profile_version":"1.0.0","domain_type":"general","profile_location":"domain_profiles/general_default/domain_profile.json"},run_type="MARKET_SCAN",started_at=created,completed_at=created,workflow_version="1.0.0",input_parameters={"orders":list(options.orders),"pages_per_order":options.pages_per_order,"min_duration_seconds":options.min_duration_seconds},source_queries=[q.query for q in options.queries],output_artifacts=artifacts,run_status="PARTIAL" if warnings else "COMPLETED",deterministic_anchor_time=created,tool_version=f"research-system/{__version__}",schema_versions={"market_candidate":"1.0.0","channel_candidate":"1.0.0","video_candidate":"1.0.0","topic_candidate":"1.0.0"},warnings=warnings,cache_policy={"mode":"DISABLED"},source_lineage=[{"source_id":deterministic_id("query",q.query),"source_type":"youtube_search"} for q in options.queries],source_module="Market Discovery",error_summary=None);validate_instance(registry,"research_run_manifest",manifest);mp=output/"research_run_manifest.json";atomic_write_json(mp,manifest);return [mp,*paths]
 
 
 def _failed_manifest(options: MarketScanOptions, output: Path, anchor: datetime, error: Exception) -> Path:
