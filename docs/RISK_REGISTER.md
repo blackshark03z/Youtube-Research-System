@@ -40,6 +40,8 @@
 | P7-R3 | Canonical V3 source provenance contains a non-portable donor-machine path | MITIGATED | repository asset remains byte-identical; runtime wheel and internal ZIP exclude only `source_provenance.json` |
 | P7-R4 | ZIP cannot contain its own final SHA-256 without a circular checksum | MITIGATED | package contains payload checksums; final ZIP SHA-256 and authoritative manifest are external sidecars |
 | P7-R5 | Project-wide public licensing remains unresolved | OPEN | internal-only release; no PyPI, public GitHub release, or new license grant |
+| LIVE-R1 | First real API acceptance is blocked by runtime HTTPS egress | OPEN | DNS resolves but TCP 443 to `youtube.googleapis.com` fails; rerun unchanged gate in an egress-enabled runtime |
+| LIVE-R2 | Runtime key file is local and untracked in the repository root | ACCEPTED_LOCAL | never commit/package it; load only into process environment and remove after operator use |
 | P4-R5 | Required run-level `channel_id` conflicts with multi-channel scan | Accepted | Stable `multi_channel` compatibility ID, documented; no schema mutation |
 | P4-R6 | Live API behavior remains unverified without a key | Conditional | Live scripts report `SKIPPED_NO_API_KEY`; offline API shapes and failures are covered |
 | P4-R7 | Full business modules appear migrated | Controlled | Status reports only Topic Scan and Video Probe `READY`; remaining work `NOT_MIGRATED` |
