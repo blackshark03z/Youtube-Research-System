@@ -2,7 +2,7 @@
   "schema": "research-channel-format-defaults/v1",
   "channels": {
     "mist_of_ages": {
-      "default_format_profile": "LONG_FORM"
+      "default_format_profile": "LONG_FORM_HIGH_DEPTH_V1"
     }
   }
 }

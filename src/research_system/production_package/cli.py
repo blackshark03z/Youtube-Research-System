@@ -4,7 +4,8 @@ import argparse
 import json
 from pathlib import Path
 
-from .format_contract import build_format_contract, evaluate_format_duration, select_content_format
+from .format_contract import HIGH_DEPTH_PROFILE, build_format_contract, select_content_format
+from .high_depth import validate_high_depth_project
 from .service import PackageValidationError, export_operator_package, validate_operator_package
 
 
@@ -50,7 +51,7 @@ def _custom(args: argparse.Namespace) -> dict | None:
 
 def add_format_select_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--project-dir", type=Path, required=True)
-    parser.add_argument("--profile", choices=("LONG_FORM", "SHORT_FORM", "CUSTOM"))
+    parser.add_argument("--profile", choices=("LONG_FORM", HIGH_DEPTH_PROFILE, "SHORT_FORM", "CUSTOM"))
     _add_custom_arguments(parser)
 
 
@@ -73,10 +74,12 @@ def add_validate_arguments(parser: argparse.ArgumentParser) -> None:
 def execute_validate(args: argparse.Namespace) -> int:
     if args.handoff_dir:
         report = validate_operator_package(args.project_dir, args.handoff_dir)
+        verdict = report["validation_verdict"]
     else:
-        report = evaluate_format_duration(args.project_dir)
+        report = validate_high_depth_project(args.project_dir)
+        verdict = report["overall_verdict"]
     print(json.dumps(report, indent=2, sort_keys=True))
-    return 0 if report["validation_verdict"] == "PASS" else 2
+    return 0 if verdict in {"PASS", "WARNING"} else 2
 
 
 def add_export_arguments(parser: argparse.ArgumentParser) -> None:

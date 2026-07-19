@@ -35,7 +35,7 @@ class ImportCliSmokeTests(unittest.TestCase):
         env = dict(os.environ)
         env["PYTHONPATH"] = str(ROOT / "src")
         result = subprocess.run([sys.executable, "-m", "research_system", "--version"], cwd=ROOT, env=env, capture_output=True, text=True, check=True)
-        self.assertEqual("1.0.0", result.stdout.strip())
+        self.assertEqual("1.1.0", result.stdout.strip())
 
     def test_03_status_entry_point(self):
         env = dict(os.environ)

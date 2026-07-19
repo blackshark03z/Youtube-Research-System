@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0 - High-Depth Long-Form
+
+- Added versioned `LONG_FORM_HIGH_DEPTH_V1` for 15-20 minute Mist of Ages projects.
+- Added deterministic depth, evidence coverage, source diversity, retention, anti-padding, and topic-feasibility contracts.
+- Added 15 minute, 2,200 word, 7 chapter, and 6 evidence-bearing-section hard minimums.
+- Kept SHORT_FORM and explicit CUSTOM behavior compatible.
+- Kept all new validation metadata Research-side and preserved the canonical three-file handoff.
+- Preserved Pilot 01 and the v1.0.0 release byte-for-byte.
+
 ## 0.5.1 - Live Acceptance Patch
 
 - Kept Topic Scan schema-valid when a live YouTube video ID falls outside the frozen stable-ID contract.

@@ -1,6 +1,6 @@
 # Research System
 
-Research System v1.0.0 MVP converts market and competitor evidence into a validated operator Production Package. Its boundary is:
+Research System v1.1.0 converts market and competitor evidence into a validated operator Production Package. Mist of Ages now defaults to the versioned `LONG_FORM_HIGH_DEPTH_V1` profile for evidence-backed 15-20 minute scripts.
 
 `Research -> Evidence -> Creative Package -> Narration -> Red-Team -> Operator Review -> Production Package -> END`
 
@@ -8,11 +8,11 @@ Research System v1.0.0 MVP converts market and competitor evidence into a valida
 
 ```text
 python -m research_system status
-python -m research_system package format-select --project-dir <project> --profile LONG_FORM
+python -m research_system package format-select --project-dir <project> --profile LONG_FORM_HIGH_DEPTH_V1
 python -m research_system package validate --project-dir <project> --handoff-dir <handoff-vN>
 python -m research_system package export --project-dir <project> --handoff-dir <handoff-vN> --output-dir <operator-output>
 ```
 
-The canonical three-file handoff remains `content.md`, `publishing_package.md`, and `production_handoff.json` schema 1.0.0. Duration details are Research-side review/validation sidecars, preserving YouTube Auto importer compatibility.
+The canonical three-file handoff remains `content.md`, `publishing_package.md`, and `production_handoff.json` schema 1.0.0. Depth, evidence coverage, source diversity, retention, anti-padding, format, and duration results remain Research-side sidecars, preserving YouTube Auto importer compatibility.
 
-YouTube Auto is external manual production. Learning begins only after publication. No MVP command generates audio, images, subtitles, video, upload or analytics.
+Duration or word count alone cannot pass high-depth validation. YouTube Auto is external manual production. Learning begins only after publication. No Research command generates audio, images, subtitles, video, upload, or analytics.

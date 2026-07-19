@@ -14,6 +14,7 @@ from research_system.production_package.service import PackageValidationError, e
 from research_system.shared.storage.atomic import sha256_file
 from research_system.shared.storage.atomic import atomic_write_json, read_json
 from tests.fixtures.phase6_fixture import FIXED_CLOCK, build_ready_project
+from tests.fixtures.high_depth_fixture import build_high_depth_project
 
 
 EXPECTED_OPERATOR_FILES = {
@@ -55,16 +56,7 @@ def test_valid_operator_export_is_complete_immutable_and_portable(tmp_path: Path
 
 
 def test_valid_long_form_project_can_export(tmp_path: Path) -> None:
-    project, manifest, _ = build_ready_project(tmp_path)
-    select_content_format(project, profile="LONG_FORM")
-    narration = "\n".join(f"## Synthetic Chapter {index}\n" for index in range(1, 6))
-    narration += "\nHarbor logistics " + " ".join("fixture" for _ in range(1200))
-    (project / "workflow/narration_v1.md").write_text(narration, encoding="utf-8")
-    (project / "content.md").write_text(narration, encoding="utf-8")
-    identity_path = project / "final_output_identity.json"
-    identity = read_json(identity_path)
-    identity["content_checksum"] = sha256_file(project / "content.md")
-    atomic_write_json(identity_path, identity)
+    project, manifest, _ = build_high_depth_project(tmp_path)
     handoff_payload = export_handoff(
         project,
         workspace_root=tmp_path,
@@ -76,7 +68,9 @@ def test_valid_long_form_project_can_export(tmp_path: Path) -> None:
     output = tmp_path / "long-form-output"
     result = export_operator_package(project, project / "production_handoff/v1", output, clock=FIXED_CLOCK)
     assert result["status"] == "PRODUCTION_PACKAGE_EXPORT_READY"
-    assert json.loads((output / "package_validation_report.json").read_text())["format_validation"]["selected_format_profile"] == "LONG_FORM"
+    report = json.loads((output / "package_validation_report.json").read_text())
+    assert report["format_validation"]["selected_format_profile"] == "LONG_FORM_HIGH_DEPTH_V1"
+    assert report["high_depth_validation"]["overall_verdict"] == "PASS"
 
 
 def test_invalid_long_form_export_fails_closed(tmp_path: Path) -> None:

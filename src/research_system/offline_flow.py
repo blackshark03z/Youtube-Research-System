@@ -87,6 +87,9 @@ def run_offline_flow(
     atomic_write_json(fixture_dir / "market_discovery_fixture.json", market_fixture)
     atomic_write_json(fixture_dir / "competitor_research_fixture.json", competitor_fixture)
 
+    if operator_verdict == "PRODUCE" and isinstance(topic.get("extensions"), dict) and "long_form_feasibility" in topic["extensions"]:
+        topic["extensions"]["requested_format"] = "SHORT_FORM"
+
     decision = decide_topic(
         topic,
         output_dir=root / "topic_decision",

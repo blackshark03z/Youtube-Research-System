@@ -10,6 +10,7 @@ from ...shared.time.utc import UtcClock
 from ..exporters import write_artifact
 from ..projects.manifest import load_manifest
 from ...production_package.format_contract import require_format_contract
+from ...production_package.high_depth import validate_high_depth_project
 from .locking import enforce_package_lock
 from .validation import validate_package
 
@@ -49,6 +50,11 @@ def create_package(
     project = load_manifest(project_dir)
     if approval_status == "APPROVED":
         require_format_contract(project_dir)
+        high_depth_report = validate_high_depth_project(project_dir, stage="PACKAGE_APPROVAL")
+        if high_depth_report["overall_verdict"] == "BLOCKED":
+            raise ValueError("package approval blocked by high-depth contract: " + ", ".join(
+                item["code"] for item in high_depth_report["blockers"]
+            ))
     now = (clock or UtcClock()).now_iso()
     package = {
         "schema_name": "locked_package_reference",

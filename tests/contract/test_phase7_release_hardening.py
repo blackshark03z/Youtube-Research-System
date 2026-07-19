@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_release_version_and_truthful_status() -> None:
     status = status_payload()
-    assert status["research_system_version"] == "1.0.0"
+    assert status["research_system_version"] == "1.1.0"
     assert status["modules"]["production_system_youtube_auto"] == "EXTERNAL_UNCHANGED"
     assert status["modules"]["learning_system"] == "NOT_IMPLEMENTED"
 

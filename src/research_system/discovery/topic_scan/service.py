@@ -17,6 +17,7 @@ from ...shared.schemas import SchemaRegistry
 from ...shared.storage.atomic import atomic_write_bytes, atomic_write_json, atomic_write_native_text, atomic_write_text, sha256_file
 from ...shared.time.utc import parse_utc, to_utc_iso
 from ...shared.validation.policies import validate_instance
+from ...topic_decision.feasibility import default_long_form_feasibility
 from ...version import __version__
 
 
@@ -266,7 +267,10 @@ def _topic_candidate(row: dict[str, Any], video: dict[str, Any], run_id: str, cr
         "demand_anchor_audit": {"demand_anchor": anchor, "replacement_anchor": None, "thumbnail_keeps_anchor": True, "title_keeps_anchor": True, "why_replacement_is_stronger": None},
         "decision_state": {"machine_recommendation": "HOLD", "operator_verdict": None, "operator_reason": None, "decided_at": None},
         "hard_gate_failures": [], "research_run_id": run_id, "video_id": row["video_id"],
-        "extensions": {"topic_scan_rank": row["best_search_rank"]},
+        "extensions": {
+            "topic_scan_rank": row["best_search_rank"],
+            "long_form_feasibility": default_long_form_feasibility(),
+        },
     }
 
 

@@ -10,6 +10,7 @@ from ..shared.time.utc import UtcClock
 from ..shared.validation.policies import validate_instance
 from .decision_record import build_decision_record
 from .gates import failed_gates, gate_results_from_candidate, validate_gate_results
+from .feasibility import candidate_feasibility
 from .models import DecisionResult
 from .validation import validate_candidate, validate_verdict
 
@@ -46,6 +47,15 @@ def decide_topic(
     if not operator_id.strip() or not decision_reason.strip():
         raise ValueError("operator_id and decision_reason are required")
 
+    feasibility = candidate_feasibility(candidate)
+    extensions = candidate.get("extensions") if isinstance(candidate.get("extensions"), dict) else {}
+    requested_format = extensions.get("selected_format_profile") or extensions.get("requested_format")
+    has_feasibility_assessment = isinstance(extensions.get("long_form_feasibility"), dict)
+    if verdict == "PRODUCE" and has_feasibility_assessment and feasibility["long_form_gate"] == "BLOCKED" and requested_format not in {"SHORT_FORM", "CUSTOM"}:
+        raise ValueError("high-depth LONG_FORM promotion blocked; explicitly select SHORT_FORM or CUSTOM: " + ", ".join(
+            item["code"] for item in feasibility["blockers"]
+        ))
+
     results = validate_gate_results(hard_gate_results or gate_results_from_candidate(candidate))
     failures = failed_gates(results)
     target = Path(output_dir)
@@ -67,6 +77,7 @@ def decide_topic(
         decided_at=now,
         previous_decision_record_id=history[-1]["decision_record_id"] if history else None,
     )
+    record.setdefault("extensions", {})["long_form_feasibility"] = feasibility
     validate_instance(registry, "topic_decision_record", record)
     history.append(record)
     decision_path = target / "decision_record.json"
@@ -86,6 +97,7 @@ def decide_topic(
             "decided_at": now,
         }
         approved["hard_gate_failures"] = failures
+        approved.setdefault("extensions", {})["long_form_feasibility_evaluation"] = feasibility
         validate_instance(registry, "topic_candidate", approved)
         approved_path = target / "approved_topic_candidate.json"
         atomic_write_json(approved_path, approved, fsync=True)

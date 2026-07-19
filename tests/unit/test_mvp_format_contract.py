@@ -9,6 +9,7 @@ from research_system.production_package.format_contract import (
     build_format_contract,
     evaluate_format_duration,
     select_content_format,
+    validate_format_contract,
 )
 
 
@@ -30,13 +31,21 @@ def _narration(words: int, chapters: int) -> str:
 def test_valid_long_form_passes_deterministic_duration_gate(tmp_path: Path) -> None:
     project = _project(tmp_path)
     contract = select_content_format(project, profile="LONG_FORM")
-    (project / "workflow/narration_v1.md").write_text(_narration(1200, 5), encoding="utf-8")
+    (project / "workflow/evidence_coverage_contract.json").write_text(json.dumps({
+        "major_claims": [
+            {"claim_id": f"claim_{index}", "section_id": f"section_{index}", "evidence_entry_ids": [f"evidence_{index}"]}
+            for index in range(1, 7)
+        ]
+    }), encoding="utf-8")
+    (project / "workflow/narration_v1.md").write_text(_narration(2300, 7), encoding="utf-8")
     result = evaluate_format_duration(project)
-    assert contract["minimum_duration_seconds"] == 480
+    assert contract["selected_format_profile"] == "LONG_FORM_HIGH_DEPTH_V1"
+    assert contract["minimum_duration_seconds"] == 900
     assert result["validation_verdict"] == "PASS"
-    assert result["narration_word_count"] >= 1200
-    assert result["estimated_duration_seconds"] >= 480
-    assert result["chapter_count"] == 5
+    assert result["narration_word_count"] >= 2300
+    assert result["estimated_duration_seconds"] >= 900
+    assert result["chapter_count"] == 7
+    assert result["evidence_bearing_section_count"] == 6
 
 
 def test_pilot_length_long_form_is_blocked(tmp_path: Path) -> None:
@@ -86,5 +95,30 @@ def test_valid_custom_profile_passes(tmp_path: Path) -> None:
 def test_mist_of_ages_default_is_long_form(tmp_path: Path) -> None:
     project = _project(tmp_path)
     contract = select_content_format(project)
-    assert contract["selected_format_profile"] == "LONG_FORM"
+    assert contract["selected_format_profile"] == "LONG_FORM_HIGH_DEPTH_V1"
     assert contract["selection_source"] == "CHANNEL_DEFAULT_OPERATOR_CONFIRMED"
+
+
+def test_high_depth_speaking_rate_is_limited_to_140_through_155() -> None:
+    assert build_format_contract("LONG_FORM", speaking_rate_wpm=140)["estimated_speaking_rate_wpm"] == 140
+    assert build_format_contract("LONG_FORM", speaking_rate_wpm=155)["estimated_speaking_rate_wpm"] == 155
+    with pytest.raises(ValueError, match="between 140 and 155"):
+        build_format_contract("LONG_FORM", speaking_rate_wpm=156)
+
+
+def test_historical_v1_long_form_contract_remains_valid_without_migration() -> None:
+    historical = {
+        "schema_name": "content_format_contract",
+        "schema_version": "1.0.0",
+        "selected_format_profile": "LONG_FORM",
+        "selection_source": "EXPLICIT_OPERATOR_SELECTION",
+        "target_duration_seconds": {"minimum": 480, "maximum": 720},
+        "minimum_duration_seconds": 480,
+        "target_narration_words": {"minimum": 1200, "maximum": 1800},
+        "minimum_narration_words": 1100,
+        "minimum_chapters": 5,
+        "recommended_chapters": {"minimum": 5, "maximum": 8},
+        "default_estimated_speaking_rate_wpm": 150,
+        "estimated_speaking_rate_wpm": 150.0,
+    }
+    assert validate_format_contract(historical) is historical

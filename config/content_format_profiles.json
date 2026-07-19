@@ -1,23 +1,41 @@
 {
-  "schema": "research-content-format-profiles/v1",
+  "schema": "research-content-format-profiles/v1.1",
+  "aliases": {
+    "LONG_FORM": "LONG_FORM_HIGH_DEPTH_V1"
+  },
   "profiles": {
-    "LONG_FORM": {
+    "LONG_FORM_HIGH_DEPTH_V1": {
+      "profile_version": "1.1.0",
       "target_duration_minutes": {
-        "minimum": 8,
-        "maximum": 12
+        "minimum": 15,
+        "maximum": 20
       },
-      "minimum_duration_minutes": 8,
+      "minimum_duration_minutes": 15,
+      "soft_maximum_duration_minutes": 22,
       "target_narration_words": {
-        "minimum": 1200,
-        "maximum": 1800
+        "minimum": 2300,
+        "maximum": 3000
       },
-      "minimum_narration_words": 1100,
-      "minimum_chapters": 5,
+      "minimum_narration_words": 2200,
+      "minimum_chapters": 7,
       "recommended_chapters": {
-        "minimum": 5,
-        "maximum": 8
+        "minimum": 8,
+        "maximum": 10
       },
-      "default_estimated_speaking_rate_wpm": 150
+      "minimum_evidence_bearing_sections": 6,
+      "recommended_opening_seconds": {
+        "minimum": 30,
+        "maximum": 60
+      },
+      "recommended_ending_seconds": {
+        "minimum": 60,
+        "maximum": 120
+      },
+      "default_estimated_speaking_rate_wpm": 150,
+      "allowed_estimated_speaking_rate_wpm": {
+        "minimum": 140,
+        "maximum": 155
+      }
     },
     "SHORT_FORM": {
       "target_duration_seconds": {

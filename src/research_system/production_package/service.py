@@ -9,7 +9,7 @@ from typing import Any
 from ..production_handoff.integrity import evaluate_integrity
 from ..shared.storage.atomic import atomic_write_json, atomic_write_text, read_json, sha256_file
 from ..shared.time.utc import UtcClock
-from .format_contract import evaluate_format_duration
+from .high_depth import validate_high_depth_project
 
 
 CANONICAL_FILES = ("content.md", "publishing_package.md", "production_handoff.json")
@@ -46,10 +46,14 @@ def validate_operator_package(
 ) -> dict[str, Any]:
     project_dir = Path(project_dir)
     handoff_dir = Path(handoff_dir)
-    format_report = evaluate_format_duration(project_dir, contract_override=contract_override)
+    high_depth_report = validate_high_depth_project(project_dir, contract_override=contract_override)
+    format_report = high_depth_report["gates"]["format"].get("metrics", {})
     checks, integrity_reasons, context = evaluate_integrity(project_dir)
     handoff, handoff_failures = _verify_handoff_files(handoff_dir)
-    failures = list(format_report["validation_failures"])
+    failures = [
+        {"code": item["code"], "message": item["message"], "gate": item["gate"]}
+        for item in high_depth_report["blockers"]
+    ]
     failures.extend({"code": "RESEARCH_INTEGRITY_FAILURE", "message": reason} for reason in integrity_reasons)
     failures.extend(handoff_failures)
     if handoff:
@@ -75,15 +79,20 @@ def validate_operator_package(
         "package_version": context["package"].get("package_version"),
         "content_project_id": context["project"].get("content_project_id"),
         "format_validation": format_report,
+        "high_depth_validation": high_depth_report,
         "research_integrity_checks": checks,
         "validation_failures": failures,
-        "validation_warnings": format_report["validation_warnings"],
+        "validation_warnings": high_depth_report["warnings"],
         "remediation": [item["message"] for item in failures],
     }
 
 
 def _review_markdown(report: dict[str, Any]) -> str:
     format_report = report["format_validation"]
+    high_depth = report["high_depth_validation"]
+    gates = high_depth["gates"]
+    target_duration = format_report.get("target_duration_seconds") or {}
+    target_duration_text = f"{target_duration.get('minimum')}-{target_duration.get('maximum')} seconds"
     failure_lines = "\n".join(
         f"- `{item['code']}`: {item['message']}" for item in report["validation_failures"]
     ) or "- None"
@@ -95,17 +104,30 @@ def _review_markdown(report: dict[str, Any]) -> str:
         f"- Package ID: `{report['package_id']}`\n"
         f"- Package version: `{report['package_version']}`\n"
         f"- Project: `{report['content_project_id']}`\n"
-        f"- Format: `{format_report['selected_format_profile']}`\n"
-        f"- Narration words: `{format_report['narration_word_count']}`\n"
-        f"- Estimated duration: `{format_report['estimated_duration_seconds']}` seconds\n"
-        f"- Chapters: `{format_report['chapter_count']}`\n"
-        f"- Speaking rate: `{format_report['selected_speaking_rate_wpm']}` WPM\n"
-        f"- Validation verdict: `{report['validation_verdict']}`\n"
+        f"- FORMAT PROFILE: `{high_depth['selected_format_profile']}`\n"
+        f"- TARGET DURATION: `{target_duration_text}`\n"
+        f"- MINIMUM DURATION: `{format_report.get('minimum_duration_seconds')}` seconds\n"
+        f"- ESTIMATED DURATION: `{format_report.get('estimated_duration_seconds')}` seconds\n"
+        f"- NARRATION WORD COUNT: `{format_report.get('narration_word_count')}`\n"
+        f"- CHAPTER COUNT: `{format_report.get('chapter_count')}`\n"
+        f"- EVIDENCE-BEARING SECTIONS: `{format_report.get('evidence_bearing_section_count')}`\n"
+        f"- CENTRAL QUESTION: `{high_depth.get('central_question')}`\n"
+        f"- AUDIENCE PROMISE: `{high_depth.get('audience_promise')}`\n"
+        f"- DEPTH GATE: `{gates['depth']['status']}`\n"
+        f"- EVIDENCE COVERAGE GATE: `{gates['evidence_coverage']['status']}`\n"
+        f"- SOURCE DIVERSITY GATE: `{gates['source_diversity']['status']}`\n"
+        f"- RETENTION GATE: `{gates['retention']['status']}`\n"
+        f"- ANTI-PADDING GATE: `{gates['anti_padding']['status']}`\n"
+        f"- FORMAT GATE: `{gates['format']['status']}`\n"
+        f"- OVERALL VERDICT: `{report['validation_verdict']}`\n"
         f"- Publication status: `{report['publication_status']}`\n\n"
-        "## Blocking Failures\n\n"
+        "## BLOCKERS\n\n"
         f"{failure_lines}\n\n"
-        "## Warnings\n\n"
-        f"{warning_lines}\n"
+        "## WARNINGS\n\n"
+        f"{warning_lines}\n\n"
+        "## REQUIRED REMEDIATION\n\n"
+        + ("\n".join(f"- {item}" for item in report["remediation"]) or "- None")
+        + "\n"
     )
 
 
