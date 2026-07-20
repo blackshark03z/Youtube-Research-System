@@ -31,6 +31,20 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest().upper()
 
 
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest().upper()
+
+
+def _read_json_object(path: Path, *, label: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise _error("PRODUCTION_EXPORT_IDENTITY_MISMATCH", f"{label} is malformed.", 409) from exc
+    if not isinstance(payload, dict):
+        raise _error("PRODUCTION_EXPORT_IDENTITY_MISMATCH", f"{label} must contain a JSON object.", 409)
+    return payload
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -104,6 +118,114 @@ def _stable_artifact_entry(
     return entry
 
 
+def _research_package_artifact_entry(
+    *,
+    root: Path,
+    project_dir: Path,
+    filename: str,
+    expected_checksum: str | None,
+) -> dict[str, Any]:
+    path = project_dir / filename
+    exists = path.is_file()
+    entry: dict[str, Any] = {
+        "artifact_id": Path(filename).stem,
+        "display_name": filename,
+        "filename": filename,
+        "relative_path": filename,
+        "file_url": _project_file_url(root, path),
+        "exists": exists,
+        "matches_approved_revision_metadata": False,
+    }
+    if not exists:
+        return entry
+    content = path.read_text(encoding="utf-8-sig")
+    entry["character_count"] = len(content)
+    entry["sha256"] = _sha256_file(path)
+    entry["approved_content_sha256"] = expected_checksum
+    entry["matches_approved_revision_metadata"] = bool(
+        expected_checksum and entry["sha256"] == expected_checksum
+    )
+    return entry
+
+
+def _build_research_package_summary(
+    root: Path,
+    channel_slug: str,
+    project_slug: str,
+    project: dict[str, Any],
+    project_dir: Path,
+) -> dict[str, Any]:
+    identity = _read_json_object(project_dir / "final_output_identity.json", label="final_output_identity.json")
+    status = _read_json_object(project_dir / "project_status.json", label="project_status.json")
+    validation = _read_json_object(
+        project_dir / "package_validation_report.json",
+        label="package_validation_report.json",
+    )
+    handoff = _read_json_object(project_dir / "production_handoff.json", label="production_handoff.json")
+    package_id = identity.get("package_id")
+    package_version = identity.get("package_version")
+    errors: list[str] = []
+    if package_id != project.get("package_id") or package_id != handoff.get("package_id"):
+        errors.append("Package identity does not match the approved project and handoff.")
+    if package_version != project.get("package_version"):
+        errors.append("Package version does not match the approved project status.")
+    if validation.get("validation_verdict") != "PASS" or validation.get("validation_failures"):
+        errors.append("The Research Production Package validation report is not PASS.")
+    integrity = handoff.get("integrity_checks")
+    if not isinstance(integrity, dict) or not integrity or not all(integrity.values()):
+        errors.append("The production handoff integrity checks are not all PASS.")
+    if not status.get("operator_export_authorized"):
+        errors.append("Operator export authorization is not recorded.")
+
+    expected = {
+        "content.md": identity.get("content_checksum"),
+        "publishing_package.md": identity.get("publishing_package_checksum"),
+    }
+    artifacts = [
+        _research_package_artifact_entry(
+            root=root,
+            project_dir=project_dir,
+            filename=filename,
+            expected_checksum=checksum if isinstance(checksum, str) else None,
+        )
+        for filename, checksum in expected.items()
+    ]
+    for artifact in artifacts:
+        if not artifact["exists"]:
+            errors.append(f"Required stable artifact is missing: {artifact['filename']}.")
+        elif not artifact["matches_approved_revision_metadata"]:
+            errors.append(f"Stable artifact checksum does not match approved identity: {artifact['filename']}.")
+    if not (project_dir / "production_handoff.json").is_file():
+        errors.append("Required stable artifact is missing: production_handoff.json.")
+
+    lifecycle = str(status.get("status") or project.get("status") or "WAITING")
+    ready_for_export = lifecycle == "PRODUCTION_READY" and not errors
+    return {
+        "schema_version": SUPPORTED_PRODUCTION_EXPORT_SCHEMA_VERSION,
+        "channel_slug": channel_slug,
+        "project_slug": project_slug,
+        "project_type": "research_package",
+        "workflow_id": "research_system_high_depth",
+        "workflow_version": project.get("workflow_version"),
+        "workflow_definition_sha256": identity.get("content_checksum"),
+        "state_revision": package_version,
+        "lifecycle": lifecycle,
+        "current_step_id": "production_package",
+        "current_step_status": "APPROVED" if ready_for_export else lifecycle,
+        "next_step_id": None,
+        "production_step_id": "production_package",
+        "approved_group_id": package_id,
+        "candidate_group_id": None,
+        "package_id": package_id,
+        "package_version": package_version,
+        "production_handoff_id": handoff.get("production_handoff_id"),
+        "ready_for_export": ready_for_export,
+        "errors": errors,
+        "artifacts": artifacts,
+        "download_url": f"/api/v2/channels/{channel_slug}/projects/{project_slug}/production-package/download",
+    }
+
+
 def _build_summary(
     root: Path | str,
     channel_slug: str,
@@ -115,6 +237,14 @@ def _build_summary(
     resolved_root = Path(root)
     loaded_project = project or channel_projects.load_channel_project(resolved_root, channel_slug, project_slug)
     resolved_project_dir = project_dir or _project_dir(resolved_root, channel_slug, project_slug)
+    if channel_projects.is_research_package_project(loaded_project):
+        return _build_research_package_summary(
+            resolved_root,
+            channel_slug,
+            project_slug,
+            loaded_project,
+            resolved_project_dir,
+        )
     workflow = channel_workflow.build_workflow_read_model(
         resolved_root,
         channel_slug,
@@ -250,6 +380,25 @@ def _zip_bytes(*, summary: dict[str, Any], project_dir: Path) -> bytes:
     return buffer.getvalue()
 
 
+def _zip_research_package_bytes(*, summary: dict[str, Any], project_dir: Path) -> bytes:
+    manifest = _manifest_from_summary(summary)
+    manifest["package_id"] = summary.get("package_id")
+    manifest["package_version"] = summary.get("package_version")
+    manifest["production_handoff_id"] = summary.get("production_handoff_id")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for filename in ("content.md", "publishing_package.md", "production_handoff.json"):
+            info = zipfile.ZipInfo(filename)
+            info.date_time = (1980, 1, 1, 0, 0, 0)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, (project_dir / filename).read_bytes())
+        manifest_info = zipfile.ZipInfo("manifest.json")
+        manifest_info.date_time = (1980, 1, 1, 0, 0, 0)
+        manifest_info.compress_type = zipfile.ZIP_DEFLATED
+        archive.writestr(manifest_info, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+    return buffer.getvalue()
+
+
 def build_production_package_download(
     root: Path | str,
     channel_slug: str,
@@ -262,6 +411,19 @@ def build_production_package_download(
     loaded_project = project or channel_projects.load_channel_project(resolved_root, channel_slug, project_slug)
     resolved_project_dir = project_dir or _project_dir(resolved_root, channel_slug, project_slug)
     summary = _build_summary(resolved_root, channel_slug, project_slug, project=loaded_project, project_dir=resolved_project_dir)
+    if channel_projects.is_research_package_project(loaded_project):
+        if not summary["ready_for_export"]:
+            raise _error(
+                "PRODUCTION_EXPORT_NOT_READY",
+                "The selected Research Production Package is not in PRODUCTION_READY state.",
+                409,
+            )
+        return {
+            "filename": f"{project_slug}_research_package_v{summary['package_version']}.zip",
+            "content_type": "application/zip",
+            "body_bytes": _zip_research_package_bytes(summary=summary, project_dir=resolved_project_dir),
+            "summary": summary,
+        }
     if not summary["ready_for_export"]:
         approved_group_id = summary.get("approved_group_id")
         has_approved_group = isinstance(approved_group_id, str) and approved_group_id.startswith("grp_")

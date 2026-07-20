@@ -28,6 +28,13 @@ EXPECTED_OPERATOR_FILES = {
     "publishing_package.md",
 }
 
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+OPERATING_ROOT = Path(os.environ.get("RESEARCH_SYSTEM_STUDIO_ROOT", REPOSITORY_ROOT))
+PILOT_01_PROJECT = (
+    OPERATING_ROOT
+    / "channel_workspaces/mist_of_ages/channels/mist_of_ages/projects/20260718_roman-veterans-land-loyalty"
+)
+
 
 def _handoff(tmp_path: Path) -> tuple[Path, Path]:
     project, manifest, _ = build_ready_project(tmp_path)
@@ -113,11 +120,11 @@ def test_current_youtube_auto_importer_accepts_canonical_three_file_fixture(tmp_
 
 
 @pytest.mark.skipif(
-    not Path(r"D:\Youtube\youtube_content_operating_system\channel_workspaces\mist_of_ages\channels\mist_of_ages\projects\20260718_roman-veterans-land-loyalty\production_handoff\v1").is_dir(),
+    not (PILOT_01_PROJECT / "production_handoff/v1").is_dir(),
     reason="durable Pilot 01 package is unavailable",
 )
 def test_pilot01_canonical_package_is_byte_immutable_and_documented_not_for_publication() -> None:
-    project = Path(r"D:\Youtube\youtube_content_operating_system\channel_workspaces\mist_of_ages\channels\mist_of_ages\projects\20260718_roman-veterans-land-loyalty")
+    project = PILOT_01_PROJECT
     expected = {
         "content.md": "2825d95b684d6b5ce3b27b3f58853cd1a98a35ff757b6998d553a804479a99da",
         "publishing_package.md": "b659d1f0d378d2826fee46e56e776d0699470d75efa7ab8785117a0f5285004c",
@@ -125,6 +132,11 @@ def test_pilot01_canonical_package_is_byte_immutable_and_documented_not_for_publ
     }
     handoff = project / "production_handoff/v1"
     assert {name: sha256_file(handoff / name).lower() for name in expected} == expected
-    report = json.loads((Path(r"D:\Youtube\youtube_content_operating_system\operator_outputs\mist_of_ages\20260718_roman-veterans-land-loyalty\research_package_v1.0.0\package_validation_report.json")).read_text())
+    report = json.loads(
+        (
+            OPERATING_ROOT
+            / "operator_outputs/mist_of_ages/20260718_roman-veterans-land-loyalty/research_package_v1.0.0/package_validation_report.json"
+        ).read_text()
+    )
     assert report["publication_status"] == "NOT_FOR_PUBLICATION"
     assert report["format_validation"]["validation_verdict"] == "BLOCKED"

@@ -20,3 +20,10 @@ logs/
 *.jsonl
 *.tmp
 .live_acceptance/
+/channel_workspaces/
+/operator_outputs/
+/backups/
+/releases/
+/integration_contracts/
+/production_system_external/
+/legacy_workspace_metadata/

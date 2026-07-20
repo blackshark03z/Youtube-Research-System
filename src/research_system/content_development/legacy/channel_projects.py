@@ -311,13 +311,99 @@ def _project_summary(project: dict[str, Any]) -> dict[str, Any]:
     }
     if "workflow_binding" in project and project["workflow_binding"] is not None:
         summary["workflow_binding"] = channel_workflow.validate_project_workflow_binding(project["workflow_binding"])
+    if project.get("project_type") == "research_package":
+        summary.update(
+            {
+                "project_type": "research_package",
+                "content_profile": project.get("content_profile"),
+                "package_id": project.get("package_id"),
+                "package_version": project.get("package_version"),
+                "next_operator_action": project.get("next_operator_action"),
+            }
+        )
     return summary
+
+
+def _read_json_object(path: Path, *, label: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ChannelProjectError(f"{label} is malformed.") from exc
+    if not isinstance(payload, dict):
+        raise ChannelProjectError(f"{label} must contain a JSON object.")
+    return payload
+
+
+def _is_research_package_project_dir(project_dir: Path) -> bool:
+    return (
+        (project_dir / "content_project_manifest.json").is_file()
+        and (project_dir / "project_status.json").is_file()
+    )
+
+
+def _load_research_package_project(
+    root: Path | str,
+    channel_slug: str,
+    project_slug: str,
+    project_dir: Path,
+) -> dict[str, Any]:
+    channel = channel_workspace.load_channel(root, channel_slug)
+    manifest = _read_json_object(
+        project_dir / "content_project_manifest.json",
+        label="content_project_manifest.json",
+    )
+    status = _read_json_object(project_dir / "project_status.json", label="project_status.json")
+    manifest_channel = manifest.get("channel_id")
+    status_channel = status.get("channel_id")
+    if manifest_channel != channel_slug or status_channel != channel_slug:
+        raise ChannelProjectError("Research package project ownership does not match its channel folder.")
+    youtube_channel_id = status.get("youtube_channel_id") or manifest.get("youtube_channel_id")
+    if youtube_channel_id != channel["youtube_channel_id"]:
+        raise ChannelProjectError("Research package youtube_channel_id does not match the selected channel.")
+    if status.get("project_slug") not in {None, project_slug}:
+        raise ChannelProjectError("Research package project slug does not match its folder.")
+
+    created_at = manifest.get("created_at") or status.get("created_at")
+    updated_at = manifest.get("updated_at") or created_at
+    for field_name, value in (("created_at", created_at), ("updated_at", updated_at)):
+        if not isinstance(value, str):
+            raise ChannelProjectError(f"Research package {field_name} is missing.")
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ChannelProjectError(f"Research package {field_name} must be timezone-aware.")
+
+    lifecycle = str(status.get("status") or manifest.get("project_status") or "WAITING")
+    return {
+        "schema_version": 1,
+        "project_type": "research_package",
+        "project_slug": project_slug,
+        "channel_slug": channel_slug,
+        "youtube_channel_id": youtube_channel_id,
+        "source_video_id": str(status.get("selected_topic_id") or manifest.get("topic_candidate_id") or ""),
+        "source_video_url": "",
+        "status": lifecycle,
+        "workflow_input_status": "COMPLETE" if lifecycle == "PRODUCTION_READY" else "READY",
+        "runnable": False,
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "content_profile": status.get("content_profile"),
+        "package_id": status.get("package_id"),
+        "package_version": status.get("package_version"),
+        "workflow_version": status.get("workflow_version") or manifest.get("workflow_version"),
+        "next_operator_action": status.get("next_operator_action"),
+    }
+
+
+def is_research_package_project(project: dict[str, Any]) -> bool:
+    return project.get("project_type") == "research_package"
 
 
 def load_channel_project(root: Path | str, channel_slug: str, project_slug: str) -> dict[str, Any]:
     paths = _project_paths(root, channel_slug, project_slug)
     if not paths.project_json.exists():
-        raise ChannelProjectError("project.json does not exist.")
+        if _is_research_package_project_dir(paths.project_dir):
+            return _load_research_package_project(root, channel_slug, project_slug, paths.project_dir)
+        raise ChannelProjectError("No supported project manifest exists.")
     data = json.loads(paths.project_json.read_text(encoding="utf-8"))
     _validate_project_metadata(root, channel_slug, project_slug, data)
     return data
@@ -511,7 +597,7 @@ def list_channel_projects(root: Path | str, channel_slug: str) -> list[dict[str,
         if not entry.is_dir() or entry.name.startswith(".tmp-"):
             continue
         project_json = entry / "project.json"
-        if not project_json.exists():
+        if not project_json.exists() and not _is_research_package_project_dir(entry):
             continue
         try:
             project = load_channel_project(root, channel_slug, entry.name)

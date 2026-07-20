@@ -16,6 +16,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 from . import channel_analytics_collector, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace
 
@@ -973,6 +974,74 @@ def _sanitize_channel_summary(root: Path | str, channel: dict) -> dict:
     }
 
 
+def _runtime_diagnostics(root: Path | str) -> dict[str, Any]:
+    resolved_root = Path(root).resolve()
+    workspace_roots = {
+        candidate
+        for candidate in (
+            resolved_root.parent,
+            resolved_root / "channel_workspaces",
+            resolved_root.parent / "channel_workspaces",
+        )
+        if candidate.is_dir() and candidate.name == "channel_workspaces"
+    }
+    candidates = sorted({
+        path.resolve()
+        for workspace_root in workspace_roots
+        for path in workspace_root.glob("*")
+        if path.is_dir() and any((path / "channels").glob("*/channel.json"))
+    })
+    elsewhere = [path for path in candidates if path != resolved_root]
+    return {
+        "active_root": str(resolved_root),
+        "canonical_data_detected_elsewhere": bool(elsewhere),
+        "canonical_runtime_candidates": [str(path) for path in elsewhere],
+    }
+
+
+def _research_package_workflow_read_model(
+    root: Path | str,
+    channel_slug: str,
+    project_slug: str,
+    project: dict[str, Any],
+    project_dir: Path,
+) -> dict[str, Any]:
+    package = channel_production_export.build_production_package_summary(
+        root,
+        channel_slug,
+        project_slug,
+        project=project,
+        project_dir=project_dir,
+    )
+    return {
+        "binding": {
+            "workflow_id": package["workflow_id"],
+            "workflow_version": package["workflow_version"],
+            "workflow_definition_sha256": package["workflow_definition_sha256"],
+        },
+        "definition": {
+            "workflow_id": package["workflow_id"],
+            "workflow_version": package["workflow_version"],
+            "display_name": "Research Production Package",
+            "prompt_set": {},
+            "steps": [],
+            "artifacts": [],
+        },
+        "state": {
+            "state_revision": package["state_revision"],
+            "current_lifecycle_state": package["lifecycle"],
+            "current_step_id": None,
+            "current_step_status": package["current_step_status"],
+            "next_step_id": None,
+            "step_states": {},
+        },
+        "artifacts": package["artifacts"],
+        "available_actions": {},
+        "read_only": True,
+        "next_operator_action": project.get("next_operator_action"),
+    }
+
+
 def _load_channel_or_error(root: Path | str, channel_slug: str) -> dict:
     try:
         valid_slug = channel_workspace.validate_channel_slug(channel_slug)
@@ -990,7 +1059,7 @@ def _map_project_error(exc: Exception) -> V2Error:
         return _v2_error("SOURCE_VIDEO_ALREADY_EXISTS", "This competitor video already exists in the selected channel.", 409)
     if "Transcript already contains real content" in message:
         return _v2_error("TRANSCRIPT_OVERWRITE_REQUIRED", "Transcript already contains real content. Set overwrite to replace it.", 409)
-    if "project.json does not exist" in message:
+    if "project.json does not exist" in message or "No supported project manifest exists" in message:
         return _v2_error("PROJECT_NOT_FOUND", "Selected project was not found.", 404)
     if "Required channel" in message:
         return _v2_error("CHANNEL_METRICS_NOT_READY", "Channel learnings or metrics are not ready. Sync metrics first.", 409)
@@ -1099,7 +1168,10 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
     try:
         if method == "GET" and parts == ["api", "v2", "channels"]:
             channels = channel_workspace.list_channels(root)
-            return 200, {"channels": [_sanitize_channel_summary(root, channel) for channel in channels]}
+            return 200, {
+                "channels": [_sanitize_channel_summary(root, channel) for channel in channels],
+                "runtime": _runtime_diagnostics(root),
+            }
 
         if method == "GET" and parts == ["api", "v2", "oauth", "start"]:
             channel_slug = (query.get("channel_slug") or [""])[0]
@@ -1275,6 +1347,14 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                 project_slug = parts[5]
                 project = _load_project_or_error(root, channel_slug, project_slug)
                 project_dir = channel_workspace.canonical_channel_paths(root, channel_slug).projects_dir / project_slug
+                if channel_projects.is_research_package_project(project):
+                    return 200, _research_package_workflow_read_model(
+                        root,
+                        channel_slug,
+                        project_slug,
+                        project,
+                        project_dir,
+                    )
                 try:
                     workflow = channel_workflow.build_workflow_read_model(
                         root,
@@ -1686,6 +1766,7 @@ const SELECTED_PROJECTS_STORAGE_KEY = "yt_input_collector.selectedProjectsByChan
 const state = {
   activeWorkspace: "overview",
   channels: [],
+  runtimeInfo: null,
   selectedChannelSlug: null,
   selectedChannelSummary: null,
   selectedChannelAnalytics: null,
@@ -2258,11 +2339,11 @@ function recommendedNextAction() {
   const productionPackage = state.selectedProjectProductionPackage;
   if (productionPackage && productionPackage.ready_for_export) {
     return {
-      title: "Download Production Package",
+      title: "Export Package for YouTube Auto",
       detail: "The workflow is complete and the production ZIP is ready for handoff.",
       workspace: "workflow",
       status: "READY",
-      button_label: "Download Production Package",
+      button_label: "Export Package for YouTube Auto",
       download_url: productionPackage.download_url || "",
     };
   }
@@ -3416,9 +3497,14 @@ function renderChannelState() {
     return;
   }
   if (state.channels.length === 0) {
+    const runtime = state.runtimeInfo || {};
+    const mismatch = !!runtime.canonical_data_detected_elsewhere;
+    const candidates = Array.isArray(runtime.canonical_runtime_candidates) ? runtime.canonical_runtime_candidates.join(" | ") : "";
     target.innerHTML = `
-      <div class="check"><strong>Channels</strong>${pill("MISSING")}</div>
-      <div class="meta">No canonical channels are available yet. Create or migrate a channel workspace before using the UI.</div>
+      <div class="check"><strong>Channel Runtime</strong>${pill(mismatch ? "ERROR" : "MIGRATION REQUIRED")}</div>
+      <div class="meta">${escapeHtml(mismatch
+        ? `The server is using ${runtime.active_root || "an unknown runtime"}, but canonical channel data exists at ${candidates || "another workspace"}. Restart with the canonical runtime root; do not create a blank replacement channel.`
+        : "No registered channel data is present in the active runtime. Validate or migrate the existing channel workspace; do not create a blank replacement channel.")}</div>
     `;
     return;
   }
@@ -3955,7 +4041,7 @@ function renderProjectDetailState() {
       ${(productionPackage.lifecycle === "PRODUCTION_READY" || productionPackage.ready_for_export) ? `<div class="notice" style="margin-top:12px"><strong>Workflow completed</strong><span class="meta">This project is ready for production handoff.</span></div>` : ""}
       ${productionPackage.errors && productionPackage.errors.length ? `<div class="notice" style="margin-top:12px"><strong>Export Checks</strong><span class="meta">${escapeHtml(productionPackage.errors.join(" | "))}</span></div>` : ""}
       <div class="row" style="margin-top:12px;align-items:center">
-        <a id="downloadProductionZipLink" class="action-link success" href="${escapeHtml(productionPackage.download_url || "#")}"${productionPackage.ready_for_export ? " download" : " aria-disabled=\"true\""} rel="noreferrer">${escapeHtml(productionPackage.ready_for_export ? "Download Production ZIP" : "Production ZIP unavailable")}</a>
+        <a id="downloadProductionZipLink" class="action-link success" href="${escapeHtml(productionPackage.download_url || "#")}"${productionPackage.ready_for_export ? " download" : " aria-disabled=\"true\""} rel="noreferrer">${escapeHtml(productionPackage.ready_for_export ? "Export Package for YouTube Auto" : "Production package unavailable")}</a>
       </div>
       <div class="stack" style="margin-top:12px">${productionArtifactsHtml}</div>
       <details style="margin-top:12px">
@@ -4127,7 +4213,7 @@ function renderProjectDetailState() {
         <div class="step-rail" style="margin-top:12px">${compactWorkflowRows}</div>
       </div>
       <div class="row" style="margin-top:12px">
-        <a id="workflowPrimaryAction" class="action-link success" href="${escapeHtml(productionPackage && productionPackage.download_url ? productionPackage.download_url : "#")}"${productionPackage && productionPackage.ready_for_export ? " download" : " aria-disabled=\"true\""} rel="noreferrer">Download Production Package</a>
+        <a id="workflowPrimaryAction" class="action-link success" href="${escapeHtml(productionPackage && productionPackage.download_url ? productionPackage.download_url : "#")}"${productionPackage && productionPackage.ready_for_export ? " download" : " aria-disabled=\"true\""} rel="noreferrer">Export Package for YouTube Auto</a>
       </div>
       <div class="stack" style="margin-top:12px">${productionArtifactsHtml}</div>
       ${productionPackage && productionPackage.errors && productionPackage.errors.length ? `<div class="notice" style="margin-top:12px"><strong>Export Checks</strong><span class="meta">${escapeHtml(productionPackage.errors.join(" | "))}</span></div>` : ""}
@@ -4541,16 +4627,20 @@ async function loadProjectsForChannel(slug, options = {}) {
     state.projects = projects;
     const savedProjectSlug = savedProjectSlugForChannel(slug);
     const hasProject = (projectSlug) => !!projectSlug && projects.some((item) => item.project_slug === projectSlug);
+    const productionReadyProjects = projects.filter((item) => item.status === "PRODUCTION_READY");
+    const preferredReadyProjectSlug = productionReadyProjects.length === 1 ? productionReadyProjects[0].project_slug : null;
     let nextSelectedSlug = null;
     if (options.preferProjectSlug && projects.some((item) => item.project_slug === options.preferProjectSlug)) {
       nextSelectedSlug = options.preferProjectSlug;
     } else if (hasProject(state.selectedProjectSlug)) {
       nextSelectedSlug = state.selectedProjectSlug;
+    } else if (preferredReadyProjectSlug) {
+      nextSelectedSlug = preferredReadyProjectSlug;
     } else if (hasProject(savedProjectSlug)) {
       nextSelectedSlug = savedProjectSlug;
     } else if (savedProjectSlug) {
       rememberProjectSlugForChannel(slug, null);
-    } else if (projects.length === 1) {
+    } else if (projects.length >= 1) {
       nextSelectedSlug = projects[0].project_slug;
     }
     const selectionChanged = nextSelectedSlug !== state.selectedProjectSlug;
@@ -4680,6 +4770,12 @@ async function loadSelectedProjectDetail(projectSlugArg, channelSlugArg) {
     if (requestId !== state.projectDetailRequestId || channelSlug !== state.selectedChannelSlug || projectSlug !== state.selectedProjectSlug) return;
     state.selectedProjectDetail = detail;
     await loadSelectedProjectWorkflow(projectSlug, channelSlug);
+
+    if (detail && detail.project && detail.project.project_type === "research_package") {
+      state.selectedProjectTranscript = null;
+      state.transcriptDraft = "";
+      return;
+    }
 
     try {
       const transcript = await v2Api(`channels/${encodeURIComponent(channelSlug)}/projects/${encodeURIComponent(projectSlug)}/transcript`);
@@ -5507,11 +5603,13 @@ async function loadChannels() {
   try {
     const data = await v2Api("channels");
     state.channels = Array.isArray(data.channels) ? data.channels : [];
+    state.runtimeInfo = data && data.runtime ? data.runtime : null;
     const savedSlug = localStorage.getItem(SELECTED_CHANNEL_STORAGE_KEY);
     const validSavedSlug = savedSlug && state.channels.some((item) => item.channel_slug === savedSlug) ? savedSlug : null;
+    const singleChannelSlug = state.channels.length === 1 ? state.channels[0].channel_slug : null;
     if (savedSlug && !validSavedSlug) localStorage.removeItem(SELECTED_CHANNEL_STORAGE_KEY);
     if (!state.channels.some((item) => item.channel_slug === state.selectedChannelSlug)) {
-      state.selectedChannelSlug = validSavedSlug;
+      state.selectedChannelSlug = validSavedSlug || singleChannelSlug;
       state.selectedChannelSummary = null;
       clearSelectedChannelAnalyticsState();
       clearProjectState();
@@ -5522,6 +5620,7 @@ async function loadChannels() {
     }
   } catch (error) {
     state.channels = [];
+    state.runtimeInfo = null;
     state.selectedChannelSlug = null;
     state.selectedChannelSummary = null;
     clearSelectedChannelAnalyticsState();
