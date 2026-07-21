@@ -489,6 +489,168 @@ def list_channel_workflow_options(root: Path | str, channel_slug: str) -> list[d
     return options
 
 
+def _safe_workflow_diagnostic(exc: ChannelWorkflowError) -> dict[str, Any]:
+    return {
+        "code": exc.code,
+        "message": exc.message,
+    }
+
+
+def _artifact_map(definition: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {artifact["artifact_id"]: artifact for artifact in definition["artifacts"]}
+
+
+def _profile_stage_summary(step: dict[str, Any], artifacts_by_id: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    output_artifacts = []
+    for artifact_id in step["output_artifact_ids"]:
+        artifact = artifacts_by_id.get(artifact_id)
+        output_artifacts.append(
+            {
+                "artifact_id": artifact_id,
+                "display_name": artifact["display_name"] if artifact else artifact_id,
+                "relative_path": artifact["relative_path"] if artifact else "NOT_AVAILABLE",
+                "artifact_role": artifact["artifact_role"] if artifact else "NOT_AVAILABLE",
+                "media_type": artifact["media_type"] if artifact else "NOT_AVAILABLE",
+            }
+        )
+    constraints = list(step.get("constraints") or [])
+    return {
+        "step_id": step["step_id"],
+        "order": step["order"],
+        "display_name": step["display_name"],
+        "input_artifact_ids": list(step["input_artifact_ids"]),
+        "optional_input_artifact_ids": list(step["optional_input_artifact_ids"]),
+        "output_artifact_ids": list(step["output_artifact_ids"]),
+        "output_artifacts": output_artifacts,
+        "gate_indicator": "CONFIGURED" if constraints else "NOT_CONFIGURED",
+        "approval_indicator": "NOT_CONFIGURED",
+        "constraints": constraints,
+        "execution": {
+            "provider": "NOT_CONFIGURED",
+            "model": step.get("required_model") or "NOT_CONFIGURED",
+        },
+        "prompt_source_ref": step.get("prompt_source_ref") or "NOT_CONFIGURED",
+    }
+
+
+def build_workflow_profile_registry_view(
+    root: Path | str,
+    *,
+    workflow_id: str | None = None,
+    workflow_version: str | None = None,
+) -> dict[str, Any]:
+    registry_location = "workflows/registry.json"
+    workflow_root = workflows_root(root).resolve()
+    try:
+        registry = load_workflow_registry(root)
+    except ChannelWorkflowError as exc:
+        return {
+            "read_only": True,
+            "write_actions": [],
+            "registry_location": registry_location,
+            "status": "INVALID" if exc.code == "WORKFLOW_REGISTRY_INVALID" else "UNAVAILABLE",
+            "diagnostic": _safe_workflow_diagnostic(exc),
+            "profiles": [],
+        }
+
+    requested_workflow_id = workflow_id.strip() if isinstance(workflow_id, str) and workflow_id.strip() else None
+    requested_workflow_version = workflow_version.strip() if isinstance(workflow_version, str) and workflow_version.strip() else None
+    profiles: list[dict[str, Any]] = []
+    workflows = registry["workflows"]
+    selected_workflow_ids = [requested_workflow_id] if requested_workflow_id else sorted(workflows)
+    for current_workflow_id in selected_workflow_ids:
+        workflow_entry = workflows.get(current_workflow_id)
+        if workflow_entry is None:
+            continue
+        selected_versions = [requested_workflow_version] if requested_workflow_version else sorted(workflow_entry["versions"])
+        for current_version in selected_versions:
+            version_entry = workflow_entry["versions"].get(current_version)
+            if version_entry is None:
+                continue
+            profile = {
+                "workflow_profile_id": current_workflow_id,
+                "workflow_id": current_workflow_id,
+                "workflow_version": current_version,
+                "display_name": workflow_entry["display_name"],
+                "configured_status": version_entry["status"],
+                "status": "UNAVAILABLE",
+                "workflow_digest": version_entry["definition_sha256"],
+                "definition_sha256": version_entry["definition_sha256"],
+                "definition_path": version_entry["definition_path"],
+                "registry_location": registry_location,
+                "source": {
+                    "registry_location": registry_location,
+                    "definition_path": version_entry["definition_path"],
+                },
+                "is_default_version": current_version == workflow_entry["default_version"],
+                "stage_count": 0,
+                "stages": [],
+                "prompt_set": {
+                    "status": "NOT_AVAILABLE",
+                    "prompt_set_id": "NOT_AVAILABLE",
+                    "version": "NOT_AVAILABLE",
+                    "manifest_path": "NOT_AVAILABLE",
+                    "manifest_sha256": "NOT_AVAILABLE",
+                },
+                "execution_profile": {
+                    "status": "PARTIAL",
+                    "provider": "NOT_CONFIGURED",
+                    "notes": "Existing workflow metadata stores required_model per stage, not a separate provider execution profile.",
+                },
+                "diagnostic": None,
+            }
+            try:
+                definition = load_workflow_definition(root, current_workflow_id, current_version)
+                definition_path = resolve_workflow_definition_path(root, current_workflow_id, current_version)
+                artifacts_by_id = _artifact_map(definition)
+                stages = [_profile_stage_summary(step, artifacts_by_id) for step in definition["steps"]]
+                prompt_set = dict(definition["prompt_set"])
+                profile.update(
+                    {
+                        "status": "AVAILABLE",
+                        "display_name": definition["display_name"],
+                        "stage_count": len(stages),
+                        "stages": stages,
+                        "prompt_set": {
+                            "status": prompt_set.get("status", "NOT_AVAILABLE"),
+                            "prompt_set_id": prompt_set.get("prompt_set_id", "NOT_AVAILABLE"),
+                            "version": prompt_set.get("version", "NOT_AVAILABLE"),
+                            "manifest_path": prompt_set.get("manifest_path", "NOT_AVAILABLE"),
+                            "manifest_sha256": prompt_set.get("manifest_sha256", "NOT_AVAILABLE"),
+                            "bundle_available": bool(prompt_set.get("bundle_available")),
+                        },
+                        "definition_location": definition_path.relative_to(workflow_root).as_posix(),
+                    }
+                )
+            except ChannelWorkflowError as exc:
+                profile["status"] = "INVALID" if exc.code in {"WORKFLOW_DEFINITION_INVALID", "WORKFLOW_DEFINITION_DIGEST_MISMATCH"} else "UNAVAILABLE"
+                profile["diagnostic"] = _safe_workflow_diagnostic(exc)
+            profiles.append(profile)
+
+    if not profiles and requested_workflow_id:
+        diagnostic = {
+            "code": "WORKFLOW_PROFILE_NOT_FOUND",
+            "message": "The requested workflow profile is not registered.",
+        }
+        return {
+            "read_only": True,
+            "write_actions": [],
+            "registry_location": registry_location,
+            "status": "UNAVAILABLE",
+            "diagnostic": diagnostic,
+            "profiles": [],
+        }
+
+    return {
+        "read_only": True,
+        "write_actions": [],
+        "registry_location": registry_location,
+        "status": "AVAILABLE" if all(profile["status"] == "AVAILABLE" for profile in profiles) else "INVALID",
+        "diagnostic": None,
+        "profiles": profiles,
+    }
+
+
 def resolve_explicit_channel_workflow_binding(
     root: Path | str,
     channel_slug: str,

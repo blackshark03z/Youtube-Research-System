@@ -1173,6 +1173,17 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                 "runtime": _runtime_diagnostics(root),
             }
 
+        if method == "GET" and parts[0:3] == ["api", "v2", "workflow-profiles"]:
+            workflow_id = parts[3] if len(parts) >= 4 else None
+            workflow_version = (query.get("version") or [""])[0] or None
+            if len(parts) > 4:
+                raise _v2_error("INVALID_REQUEST", "Invalid workflow profile route.", 404)
+            return 200, channel_workflow.build_workflow_profile_registry_view(
+                root,
+                workflow_id=workflow_id,
+                workflow_version=workflow_version,
+            )
+
         if method == "GET" and parts == ["api", "v2", "oauth", "start"]:
             channel_slug = (query.get("channel_slug") or [""])[0]
             mode = (query.get("mode") or [""])[0]
@@ -1614,7 +1625,7 @@ HTML_PAGE = r"""<!doctype html>
     .mono { font-family: Consolas, monospace; font-size:13px; }
     .hidden { display:none; }
     .compact-label { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
-    .workspace-tabs { display:grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap:8px; }
+    .workspace-tabs { display:grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap:8px; }
     .workspace-tab { width:100%; background:#eef2f6; color:#243b53; border:1px solid #d6dde6; text-align:left; }
     .workspace-tab.active { background:#102a43; color:#fff; border-color:#102a43; box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
     .workspace-view { display:grid; gap:16px; }
@@ -1691,6 +1702,7 @@ HTML_PAGE = r"""<!doctype html>
         <h2>Workspace</h2>
         <div id="workspaceNav" class="workspace-tabs" role="tablist" aria-label="Collector work areas">
           <button type="button" class="workspace-tab" id="navOverviewBtn" data-workspace="overview">Overview</button>
+          <button type="button" class="workspace-tab" id="navProfilesBtn" data-workspace="profiles">Profiles</button>
           <button type="button" class="workspace-tab" id="navWorkflowBtn" data-workspace="workflow">Content Workflow</button>
           <button type="button" class="workspace-tab" id="navAnalyticsBtn" data-workspace="analytics">Analytics</button>
         </div>
@@ -1734,6 +1746,10 @@ HTML_PAGE = r"""<!doctype html>
         <div id="summaryPanel" class="result"></div>
       </section>
 
+      <section id="profilesWorkspace" class="workspace-view hidden">
+        <div id="workflowProfilesPanel" class="result"></div>
+      </section>
+
       <section id="workflowWorkspace" class="workspace-view hidden">
         <div class="panel">
           <h3 style="margin:0">Content Workflow</h3>
@@ -1770,6 +1786,7 @@ const state = {
   selectedChannelSlug: null,
   selectedChannelSummary: null,
   selectedChannelAnalytics: null,
+  workflowProfiles: null,
   projects: [],
   selectedProjectSlug: null,
   selectedProjectDetail: null,
@@ -1794,6 +1811,7 @@ const state = {
   transcriptDraftByProjectKey: {},
   isLoadingChannels: false,
   isLoadingSummary: false,
+  isLoadingWorkflowProfiles: false,
   isLoadingChannelAnalytics: false,
   isLoadingProjects: false,
   isLoadingProjectDetail: false,
@@ -1805,6 +1823,7 @@ const state = {
   projectDetailError: "",
   productionPackageError: "",
   workflowError: "",
+  workflowProfilesError: "",
   bundleError: "",
   summaryRequestId: 0,
   summaryAbortController: null,
@@ -1813,6 +1832,7 @@ const state = {
   projectDetailRequestId: 0,
   productionPackageRequestId: 0,
   workflowRequestId: 0,
+  workflowProfilesRequestId: 0,
   bundleAction: { busy: false, channelSlug: null, projectSlug: null, stepId: null, requestId: 0 },
   parseOutputAction: { busy: false, channelSlug: null, projectSlug: null, workflowId: null, workflowVersion: null, stepId: null, bundleSha256: null, outputText: "", requestId: 0 },
   saveCandidateAction: { busy: false, channelSlug: null, projectSlug: null, workflowId: null, workflowVersion: null, stepId: null, bundleSha256: null, rawOutputSha256: null, expectedStateRevision: null, requestId: 0 },
@@ -1985,7 +2005,7 @@ function selectedChannelRecord() {
 }
 
 function activeWorkspaceList() {
-  return ["overview", "workflow", "analytics"];
+  return ["overview", "profiles", "workflow", "analytics"];
 }
 
 function currentWorkflowState() {
@@ -3378,9 +3398,11 @@ function renderWorkspaceNavigation() {
     button.setAttribute("aria-pressed", active ? "true" : "false");
   });
   const overview = document.getElementById("overviewWorkspace");
+  const profiles = document.getElementById("profilesWorkspace");
   const workflow = document.getElementById("workflowWorkspace");
   const analytics = document.getElementById("analyticsWorkspace");
   if (overview) overview.style.display = state.activeWorkspace === "overview" ? "grid" : "none";
+  if (profiles) profiles.style.display = state.activeWorkspace === "profiles" ? "grid" : "none";
   if (workflow) workflow.style.display = state.activeWorkspace === "workflow" ? "grid" : "none";
   if (analytics) analytics.style.display = state.activeWorkspace === "analytics" ? "grid" : "none";
 }
@@ -3425,6 +3447,10 @@ function renderWorkspaceIntro() {
   }
   if (state.activeWorkspace === "workflow") {
     message.textContent = "Content Workflow covers creating, continuing, reviewing, and exporting content for the selected project.";
+    return;
+  }
+  if (state.activeWorkspace === "profiles") {
+    message.textContent = "Workflow Profiles is a read-only view of registered workflow definitions and execution metadata.";
     return;
   }
   if (state.activeWorkspace === "analytics") {
@@ -4395,6 +4421,115 @@ function renderAnalyticsWorkspace() {
   `;
 }
 
+function renderWorkflowProfilesWorkspace() {
+  const panel = document.getElementById("workflowProfilesPanel");
+  if (!panel) return;
+  if (state.isLoadingWorkflowProfiles) {
+    panel.innerHTML = `
+      <section class="panel">
+        <div class="check"><strong>Workflow Profiles</strong>${pill("LOADING")}</div>
+        <div class="meta">Loading registered workflow profiles...</div>
+      </section>
+    `;
+    return;
+  }
+  if (state.workflowProfilesError) {
+    panel.innerHTML = `
+      <section class="panel">
+        <div class="notice"><strong>Workflow Profiles unavailable</strong><span class="meta">${escapeHtml(state.workflowProfilesError)}</span></div>
+      </section>
+    `;
+    return;
+  }
+  const payload = state.workflowProfiles || {};
+  const profiles = Array.isArray(payload.profiles) ? payload.profiles : [];
+  const profileCards = profiles.length ? profiles.map((profile) => {
+    const stages = Array.isArray(profile.stages) ? profile.stages : [];
+    const promptSet = profile.prompt_set || {};
+    const rows = stages.length ? stages.map((step) => {
+      const outputs = Array.isArray(step.output_artifacts) && step.output_artifacts.length
+        ? step.output_artifacts.map((artifact) => `${artifact.display_name || artifact.artifact_id} (${artifact.relative_path || "NOT_AVAILABLE"})`).join("; ")
+        : "NOT_AVAILABLE";
+      const execution = step.execution || {};
+      return `
+        <tr>
+          <td>${escapeHtml(String(step.order || ""))}</td>
+          <td><strong>${escapeHtml(step.display_name || step.step_id || "Unnamed stage")}</strong><div class="meta mono">${escapeHtml(step.step_id || "")}</div></td>
+          <td>${escapeHtml(outputs)}</td>
+          <td>${escapeHtml(step.gate_indicator || "NOT_CONFIGURED")} / ${escapeHtml(step.approval_indicator || "NOT_CONFIGURED")}</td>
+          <td>${escapeHtml(execution.provider || "NOT_CONFIGURED")} / ${escapeHtml(execution.model || "NOT_CONFIGURED")}</td>
+          <td>${escapeHtml(step.prompt_source_ref || "NOT_CONFIGURED")}</td>
+        </tr>
+      `;
+    }).join("") : `<tr><td colspan="6" class="meta">No stages are available for this profile.</td></tr>`;
+    const diagnostic = profile.diagnostic
+      ? `<div class="notice" style="margin-top:12px"><strong>Validation Diagnostic</strong><span class="meta">${escapeHtml(profile.diagnostic.code || "INVALID")}: ${escapeHtml(profile.diagnostic.message || "Profile could not be validated.")}</span></div>`
+      : "";
+    return `
+      <section class="panel">
+        <div class="workspace-block-header">
+          <div>
+            <h3 style="margin:0">${escapeHtml(profile.display_name || profile.workflow_profile_id || "Workflow Profile")}</h3>
+            <div class="meta">First registered profile when shown for Mist of Ages; this view is read-only.</div>
+          </div>
+          <div>${pill(profile.status || "UNKNOWN")}</div>
+        </div>
+        <div class="mini-grid" style="margin-top:12px">
+          <div class="card"><strong>Profile ID</strong><div class="meta mono">${escapeHtml(profile.workflow_profile_id || "NOT_AVAILABLE")}</div></div>
+          <div class="card"><strong>Version</strong><div class="meta">${escapeHtml(profile.workflow_version || "NOT_AVAILABLE")}</div></div>
+          <div class="card"><strong>Stage count</strong><div class="meta">${escapeHtml(String(profile.stage_count ?? 0))}</div></div>
+          <div class="card"><strong>Configured status</strong><div>${pill(profile.configured_status || "NOT_AVAILABLE")}</div></div>
+        </div>
+        <details open style="margin-top:12px">
+          <summary>Profile Details</summary>
+          <div class="stack" style="margin-top:12px">
+            <div class="check"><strong>Workflow Digest</strong><div class="meta mono">${escapeHtml(profile.workflow_digest || "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Registry Location</strong><div class="meta mono">${escapeHtml(profile.registry_location || payload.registry_location || "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Definition Path</strong><div class="meta mono">${escapeHtml(profile.definition_path || "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Prompt Set</strong><div class="meta">${escapeHtml(promptSet.prompt_set_id || "NOT_AVAILABLE")} / v${escapeHtml(promptSet.version || "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Prompt Manifest SHA-256</strong><div class="meta mono">${escapeHtml(promptSet.manifest_sha256 || "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Write Actions</strong><div class="meta">${escapeHtml((payload.write_actions || []).length ? payload.write_actions.join(", ") : "NONE")}</div></div>
+          </div>
+          ${diagnostic}
+        </details>
+        <table class="compact-table" style="margin-top:12px">
+          <thead>
+            <tr>
+              <th>Order</th>
+              <th>Stage</th>
+              <th>Outputs</th>
+              <th>Gate / Approval</th>
+              <th>Provider / Model</th>
+              <th>Prompt</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </section>
+    `;
+  }).join("") : `
+    <section class="panel">
+      <div class="empty-state">
+        <strong>No workflow profiles registered</strong>
+        <div class="meta">${escapeHtml(payload.diagnostic ? `${payload.diagnostic.code}: ${payload.diagnostic.message}` : "No workflow profile metadata is available.")}</div>
+      </div>
+    </section>
+  `;
+  panel.innerHTML = `
+    <section class="panel">
+      <div class="workspace-block-header">
+        <div>
+          <h3 style="margin:0">Workflow Profiles</h3>
+          <div class="meta">Read-only registry view. It cannot create, edit, activate, migrate, rerun, approve, export, or start production.</div>
+        </div>
+        <div>${pill(payload.status || "UNKNOWN")}</div>
+      </div>
+      <div class="check" style="margin-top:12px"><strong>Registry Source</strong><div class="meta mono">${escapeHtml(payload.registry_location || "NOT_AVAILABLE")}</div></div>
+    </section>
+    ${profileCards}
+  `;
+}
+
 function render() {
   renderWorkspaceIntro();
   syncChannelSelector();
@@ -4403,6 +4538,7 @@ function render() {
   renderChannelState();
   renderActionState();
   renderOverviewWorkspace();
+  renderWorkflowProfilesWorkspace();
   renderProjectListState();
   renderProjectCreateState();
   renderProjectDetailState();
@@ -5596,12 +5732,34 @@ async function loadSelectedChannelAnalytics(slugArg) {
   }
 }
 
+async function loadWorkflowProfiles() {
+  const requestId = ++state.workflowProfilesRequestId;
+  state.isLoadingWorkflowProfiles = true;
+  state.workflowProfilesError = "";
+  render();
+  try {
+    const data = await v2Api("workflow-profiles");
+    if (requestId !== state.workflowProfilesRequestId) return;
+    state.workflowProfiles = data;
+  } catch (error) {
+    if (requestId !== state.workflowProfilesRequestId) return;
+    state.workflowProfiles = null;
+    state.workflowProfilesError = describeError(error, "Could not load workflow profile registry.");
+  } finally {
+    if (requestId === state.workflowProfilesRequestId) {
+      state.isLoadingWorkflowProfiles = false;
+      render();
+    }
+  }
+}
+
 async function loadChannels() {
   state.isLoadingChannels = true;
   state.errorMessage = "";
   render();
   try {
     const data = await v2Api("channels");
+    await loadWorkflowProfiles();
     state.channels = Array.isArray(data.channels) ? data.channels : [];
     state.runtimeInfo = data && data.runtime ? data.runtime : null;
     const savedSlug = localStorage.getItem(SELECTED_CHANNEL_STORAGE_KEY);

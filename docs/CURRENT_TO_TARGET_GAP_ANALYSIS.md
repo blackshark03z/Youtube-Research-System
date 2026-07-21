@@ -6,7 +6,7 @@ This analysis compares the current Research System implementation with the targe
 
 ## Summary
 
-Research System already has important generic building blocks: channel workspaces, project lifecycle, workflow registry/version binding, candidate approval/rejection, stable artifact export, and Production Package validation. These claims are based on source evidence listed below, not on draft documentation alone. The major gap is product architecture durability: Mist of Ages policy, model mapping, and runtime defaults are still mixed with generic mechanisms in ways that make the first profile work but do not yet form a clean multi-niche product surface.
+Research System already has important generic building blocks: channel workspaces, project lifecycle, workflow registry/version binding, a read-only workflow profile registry view, candidate approval/rejection, stable artifact export, and Production Package validation. These claims are based on source evidence listed below, not on draft documentation alone. The major gap is product architecture durability: Mist of Ages policy, model mapping, and runtime defaults are still mixed with generic mechanisms in ways that make the first profile work but do not yet form a clean multi-niche product surface.
 
 ## Hard-Coded Area Classification
 
@@ -31,7 +31,7 @@ Research System already has important generic building blocks: channel workspace
 | Topic opportunity engine | Topic candidate approval service exists. | `topic_decision/service.py:87` to `:103` | Topic candidate links discovery evidence to workflow input. | Discovery and approval are not fully unified. | Weak traceability from market signal to final project. | Document topic candidate input sources and required evidence. |
 | Workflow registry | Registry and loader exist. | `channel_workflow.py:94`, `:171`; `registry.json` | Generic profile registry with UI selection and immutable versions. | Current registry has one workflow family and Mist default. | New workflows may be bolted on inconsistently. | Implement read-only registry view for active profiles, with tests. |
 | Workflow versioning | Version and digest checks exist. | `channel_workflow.py:405`, `:422`, `:435`, `:495` | Every project pins immutable workflow profile version. | Semantics are in code, not durable product docs until this draft. | Operators may treat drafts as live. | Add tests that profile docs match registry semantics. |
-| Registry UI | Legacy UI can serve workflow/project/package operations. | `legacy/ui_server.py:1157`, `:1473`, `:4863` | Productized profile selector and read-only profile view. | Registry UI is not productized as a profile browser. | Operators may not see what profile/version is active before project work. | Implement read-only workflow profile registry view for existing Mist V3. |
+| Registry UI | Read-only workflow profile registry view exists for registered profiles. | `channel_workflow.py:536`; `legacy/ui_server.py:1176`; `tests/unit/test_workflow_profile_registry_view.py` | Productized profile selector and future version-management workflow. | Create/edit/delete/activate/version-management remain intentionally absent. | Operators can inspect current profile metadata, but cannot manage future profile lifecycle yet. | Define owner-approved create/edit/version-management milestone later. |
 | Prompt versioning | Prompt set metadata exists inside workflow definitions. | `channel_workflow.py:231` to `:255`; `v3/workflow.json:21` | Prompt bundles versioned and tied to workflow profiles. | Prompt/model profile abstraction is partial; prompt boundary is not separately visible in UI. | Model/prompt swaps may alter behavior without clear version bump. | Add prompt set summary to workflow profile read model. |
 | GPT 5.6 Sol runner | Not implemented as a named execution profile in code. | No matching implementation found in current audited paths. | GPT 5.6 Sol can be a model execution profile for the same workflow. | Current workflow stores historical required model names; execution profile abstraction is missing. | Collapsing all stages into one prompt would lose approvals. | Add docs-only execution profile example, then tests before code. |
 | Stage artifacts | Artifacts are declared and candidate revisions are stored. | `v3/workflow.json:29`; `channel_workflow_write.py:2557` | Artifacts are stable, profile-defined, and resumable. | Artifact lifecycle is generic but not presented as product contract. | Operator confusion around candidate vs approved output. | Add glossary and UI labels for candidate/stable artifacts. |
@@ -54,10 +54,10 @@ The current Research System workflow implementation is not merely a prompt blob.
 - stable artifact checks;
 - package summary and download support.
 
-This supports a clean next step: expose the existing Mist V3 workflow as the first explicit workflow profile, then generalize from that profile without changing the Production Package contract.
+This supports a clean next step: keep the existing Mist V3 workflow visible as the first explicit workflow profile, then generalize from that profile without changing the Production Package contract.
 
-Evidence verdict for the recommended slice: the current code has a workflow registry and version loader, active Mist V3 metadata, definition digest checks, enough display metadata for a read-only view, and package export is separate. The slice does not require schema changes, package export changes, or runtime project mutation.
+Evidence verdict for the completed read-only slice: the current code has a workflow registry and version loader, active Mist V3 metadata, definition digest checks, enough display metadata for a read-only view, and package export is separate. The slice did not require schema changes, package export changes, or runtime project mutation.
 
-## Recommended First Implementation Slice
+## Recommended Next Implementation Slice
 
-Read-only workflow profile registry view for existing Mist of Ages V3.
+Owner-confirmed next slice required. Do not start create/edit/version-management, second niche, Learning integration, or shared contract expansion without owner approval.
