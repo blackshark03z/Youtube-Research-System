@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import channel_analytics_collector, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace
+from . import channel_analytics_collector, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_registry, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1184,6 +1184,15 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                 workflow_version=workflow_version,
             )
 
+        if method == "GET" and parts[0:3] == ["api", "v2", "channel-profiles"]:
+            channel_id = parts[3] if len(parts) >= 4 else None
+            if len(parts) > 4:
+                raise _v2_error("INVALID_REQUEST", "Invalid channel profile route.", 404)
+            return 200, channel_profile_registry.build_channel_profile_registry_view(
+                root,
+                channel_id=channel_id,
+            )
+
         if method == "GET" and parts == ["api", "v2", "oauth", "start"]:
             channel_slug = (query.get("channel_slug") or [""])[0]
             mode = (query.get("mode") or [""])[0]
@@ -1786,6 +1795,7 @@ const state = {
   selectedChannelSlug: null,
   selectedChannelSummary: null,
   selectedChannelAnalytics: null,
+  channelProfiles: null,
   workflowProfiles: null,
   projects: [],
   selectedProjectSlug: null,
@@ -1811,6 +1821,7 @@ const state = {
   transcriptDraftByProjectKey: {},
   isLoadingChannels: false,
   isLoadingSummary: false,
+  isLoadingChannelProfiles: false,
   isLoadingWorkflowProfiles: false,
   isLoadingChannelAnalytics: false,
   isLoadingProjects: false,
@@ -1823,6 +1834,7 @@ const state = {
   projectDetailError: "",
   productionPackageError: "",
   workflowError: "",
+  channelProfilesError: "",
   workflowProfilesError: "",
   bundleError: "",
   summaryRequestId: 0,
@@ -1832,6 +1844,7 @@ const state = {
   projectDetailRequestId: 0,
   productionPackageRequestId: 0,
   workflowRequestId: 0,
+  channelProfilesRequestId: 0,
   workflowProfilesRequestId: 0,
   bundleAction: { busy: false, channelSlug: null, projectSlug: null, stepId: null, requestId: 0 },
   parseOutputAction: { busy: false, channelSlug: null, projectSlug: null, workflowId: null, workflowVersion: null, stepId: null, bundleSha256: null, outputText: "", requestId: 0 },
@@ -4424,23 +4437,106 @@ function renderAnalyticsWorkspace() {
 function renderWorkflowProfilesWorkspace() {
   const panel = document.getElementById("workflowProfilesPanel");
   if (!panel) return;
-  if (state.isLoadingWorkflowProfiles) {
+  if (state.isLoadingChannelProfiles || state.isLoadingWorkflowProfiles) {
     panel.innerHTML = `
       <section class="panel">
-        <div class="check"><strong>Workflow Profiles</strong>${pill("LOADING")}</div>
-        <div class="meta">Loading registered workflow profiles...</div>
+        <div class="check"><strong>Profiles</strong>${pill("LOADING")}</div>
+        <div class="meta">Loading registered channel and workflow profiles...</div>
       </section>
     `;
     return;
   }
-  if (state.workflowProfilesError) {
+  if (state.channelProfilesError || state.workflowProfilesError) {
     panel.innerHTML = `
       <section class="panel">
-        <div class="notice"><strong>Workflow Profiles unavailable</strong><span class="meta">${escapeHtml(state.workflowProfilesError)}</span></div>
+        <div class="notice"><strong>Profiles unavailable</strong><span class="meta">${escapeHtml(state.channelProfilesError || state.workflowProfilesError)}</span></div>
       </section>
     `;
     return;
   }
+  const channelPayload = state.channelProfiles || {};
+  const channelProfiles = Array.isArray(channelPayload.profiles) ? channelPayload.profiles : [];
+  const channelCards = channelProfiles.length ? channelProfiles.map((profile) => {
+    const binding = profile.workflow_binding || {};
+    const fields = [
+      ["Audience / Market", profile.audience_market],
+      ["Content Format", profile.content_format],
+      ["Niche / Cluster", profile.niche_cluster],
+      ["Discovery Policy", profile.discovery_policy_summary],
+      ["Production Fit", profile.production_fit_summary],
+    ];
+    const fieldRows = fields.map(([label, item]) => {
+      const value = item && item.value ? item.value : "NOT_CONFIGURED";
+      const source = item && item.source ? item.source : "NOT_AVAILABLE";
+      const metadataClass = item && item.metadata_class ? item.metadata_class : "MISSING";
+      return `
+        <tr>
+          <td><strong>${escapeHtml(label)}</strong></td>
+          <td>${escapeHtml(value)}</td>
+          <td>${escapeHtml(metadataClass)}</td>
+          <td class="mono">${escapeHtml(source)}</td>
+        </tr>
+      `;
+    }).join("");
+    const diagnostics = Array.isArray(profile.diagnostics) && profile.diagnostics.length
+      ? profile.diagnostics.map((item) => `<div class="notice"><strong>${escapeHtml(item.code || "DIAGNOSTIC")}</strong><span class="meta">${escapeHtml(item.message || "")}</span></div>`).join("")
+      : "";
+    return `
+      <section class="panel">
+        <div class="workspace-block-header">
+          <div>
+            <h3 style="margin:0">${escapeHtml(profile.display_name || profile.channel_id || "Channel Profile")}</h3>
+            <div class="meta">First registered channel profile when shown for Mist of Ages; not the only channel type supported by the architecture.</div>
+          </div>
+          <div>${pill(profile.profile_status || "UNKNOWN")}</div>
+        </div>
+        <div class="mini-grid" style="margin-top:12px">
+          <div class="card"><strong>Channel ID</strong><div class="meta mono">${escapeHtml(profile.channel_id || "NOT_AVAILABLE")}</div></div>
+          <div class="card"><strong>YouTube Channel ID</strong><div class="meta mono">${escapeHtml(profile.youtube_channel_id || "NOT_AVAILABLE")}</div></div>
+          <div class="card"><strong>Active projects</strong><div class="meta">${escapeHtml(String(profile.active_project_count ?? 0))}</div></div>
+          <div class="card"><strong>Learnings</strong><div>${pill(profile.channel_learnings ? profile.channel_learnings.status : "NOT_CONFIGURED")}</div></div>
+        </div>
+        <details open style="margin-top:12px">
+          <summary>Channel Profile Details</summary>
+          <div class="stack" style="margin-top:12px">
+            <div class="check"><strong>Workspace Path</strong><div class="meta mono">${escapeHtml(profile.workspace_path || "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Channel Metadata</strong><div class="meta mono">${escapeHtml(profile.metadata_source ? profile.metadata_source.channel_json : "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Channel Profile Source</strong><div class="meta mono">${escapeHtml(profile.metadata_source ? profile.metadata_source.channel_profile : "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Bound Workflow</strong><div class="meta mono">${escapeHtml(binding.workflow_profile_id || "NOT_CONFIGURED")} / v${escapeHtml(binding.workflow_version || "NOT_CONFIGURED")}</div></div>
+            <div class="check"><strong>Workflow Digest</strong><div class="meta mono">${escapeHtml(binding.workflow_definition_sha256 || "NOT_CONFIGURED")}</div></div>
+            <div class="check"><strong>Channel Learnings Path</strong><div class="meta mono">${escapeHtml(profile.channel_learnings ? profile.channel_learnings.path : "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Write Actions</strong><div class="meta">${escapeHtml((channelPayload.write_actions || []).length ? channelPayload.write_actions.join(", ") : "NONE")}</div></div>
+          </div>
+          ${diagnostics}
+        </details>
+        <table class="compact-table" style="margin-top:12px">
+          <thead>
+            <tr>
+              <th>Field</th>
+              <th>Value</th>
+              <th>Class</th>
+              <th>Source</th>
+            </tr>
+          </thead>
+          <tbody>${fieldRows}</tbody>
+        </table>
+        <details style="margin-top:12px">
+          <summary>Generic Core vs Channel Policy</summary>
+          <div class="mini-grid" style="margin-top:12px">
+            <div class="card"><strong>Generic Core</strong><div class="meta">${escapeHtml((profile.generic_core || []).join("; ") || "NOT_AVAILABLE")}</div></div>
+            <div class="card"><strong>Mist Channel Policy</strong><div class="meta">${escapeHtml((profile.channel_policy || []).join("; ") || "NOT_CONFIGURED")}</div></div>
+          </div>
+        </details>
+      </section>
+    `;
+  }).join("") : `
+    <section class="panel">
+      <div class="empty-state">
+        <strong>No channel profiles registered</strong>
+        <div class="meta">${escapeHtml(channelPayload.diagnostic ? `${channelPayload.diagnostic.code}: ${channelPayload.diagnostic.message}` : "No channel profile metadata is available.")}</div>
+      </div>
+    </section>
+  `;
   const payload = state.workflowProfiles || {};
   const profiles = Array.isArray(payload.profiles) ? payload.profiles : [];
   const profileCards = profiles.length ? profiles.map((profile) => {
@@ -4519,13 +4615,15 @@ function renderWorkflowProfilesWorkspace() {
     <section class="panel">
       <div class="workspace-block-header">
         <div>
-          <h3 style="margin:0">Workflow Profiles</h3>
-          <div class="meta">Read-only registry view. It cannot create, edit, activate, migrate, rerun, approve, export, or start production.</div>
+          <h3 style="margin:0">Profiles</h3>
+          <div class="meta">Read-only registry views. They cannot add, edit, save, delete, activate, migrate, run, approve, export, or start production.</div>
         </div>
-        <div>${pill(payload.status || "UNKNOWN")}</div>
+        <div>${pill(channelPayload.status || payload.status || "UNKNOWN")}</div>
       </div>
+      <div class="check" style="margin-top:12px"><strong>Channel Registry Source</strong><div class="meta mono">${escapeHtml(channelPayload.registry_location || "NOT_AVAILABLE")}</div></div>
       <div class="check" style="margin-top:12px"><strong>Registry Source</strong><div class="meta mono">${escapeHtml(payload.registry_location || "NOT_AVAILABLE")}</div></div>
     </section>
+    ${channelCards}
     ${profileCards}
   `;
 }
@@ -5753,12 +5851,34 @@ async function loadWorkflowProfiles() {
   }
 }
 
+async function loadChannelProfiles() {
+  const requestId = ++state.channelProfilesRequestId;
+  state.isLoadingChannelProfiles = true;
+  state.channelProfilesError = "";
+  render();
+  try {
+    const data = await v2Api("channel-profiles");
+    if (requestId !== state.channelProfilesRequestId) return;
+    state.channelProfiles = data;
+  } catch (error) {
+    if (requestId !== state.channelProfilesRequestId) return;
+    state.channelProfiles = null;
+    state.channelProfilesError = describeError(error, "Could not load channel profile registry.");
+  } finally {
+    if (requestId === state.channelProfilesRequestId) {
+      state.isLoadingChannelProfiles = false;
+      render();
+    }
+  }
+}
+
 async function loadChannels() {
   state.isLoadingChannels = true;
   state.errorMessage = "";
   render();
   try {
     const data = await v2Api("channels");
+    await loadChannelProfiles();
     await loadWorkflowProfiles();
     state.channels = Array.isArray(data.channels) ? data.channels : [];
     state.runtimeInfo = data && data.runtime ? data.runtime : null;
