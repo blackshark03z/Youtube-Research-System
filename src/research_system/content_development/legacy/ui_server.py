@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import channel_analytics_collector, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_registry, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger
+from . import channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_registry, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1201,6 +1201,8 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                 )
             if len(parts) == 5 and parts[4] == "review":
                 return 200, opportunity_review_ledger.build_review_view(root, urllib.parse.unquote(parts[3]))
+            if len(parts) == 5 and parts[4] == "channel-draft":
+                return 200, channel_draft_readiness.build_channel_draft_readiness_view(root, urllib.parse.unquote(parts[3]))
             safe_read_key = urllib.parse.unquote(parts[3]) if len(parts) >= 4 else None
             if len(parts) > 4:
                 raise _v2_error("INVALID_REQUEST", "Invalid niche opportunity route.", 404)
@@ -1827,6 +1829,8 @@ const state = {
   opportunityComparison: null,
   comparisonCandidateKeys: [],
   opportunityReviews: {},
+  opportunityChannelDrafts: {},
+  opportunityChannelDraftErrors: {},
   opportunityReviewDrafts: {},
   projects: [],
   selectedProjectSlug: null,
@@ -1873,6 +1877,7 @@ const state = {
   nicheOpportunitiesError: "",
   opportunityComparisonError: "",
   opportunityReviewsError: "",
+  opportunityChannelDraftsError: "",
   bundleError: "",
   summaryRequestId: 0,
   summaryAbortController: null,
@@ -1886,7 +1891,9 @@ const state = {
   nicheOpportunitiesRequestId: 0,
   opportunityComparisonRequestId: 0,
   opportunityReviewsRequestId: 0,
+  opportunityChannelDraftRequestId: 0,
   opportunityReviewAction: { busy: false, safeReadKey: null, requestId: 0 },
+  opportunityChannelDraftAction: { busy: false, safeReadKey: null, requestId: 0 },
   bundleAction: { busy: false, channelSlug: null, projectSlug: null, stepId: null, requestId: 0 },
   parseOutputAction: { busy: false, channelSlug: null, projectSlug: null, workflowId: null, workflowVersion: null, stepId: null, bundleSha256: null, outputText: "", requestId: 0 },
   saveCandidateAction: { busy: false, channelSlug: null, projectSlug: null, workflowId: null, workflowVersion: null, stepId: null, bundleSha256: null, rawOutputSha256: null, expectedStateRevision: null, requestId: 0 },
@@ -4725,6 +4732,11 @@ function renderWorkflowProfilesWorkspace() {
   const reviewErrorHtml = state.opportunityReviewsError
     ? `<div class="notice" style="margin-top:12px"><strong>Review ledger unavailable</strong><span class="meta">${escapeHtml(state.opportunityReviewsError)}</span></div>`
     : "";
+  const channelDraftPayloads = state.opportunityChannelDrafts || {};
+  const channelDraftErrors = state.opportunityChannelDraftErrors || {};
+  const channelDraftErrorHtml = state.opportunityChannelDraftsError
+    ? `<div class="notice" style="margin-top:12px"><strong>Channel draft preview unavailable</strong><span class="meta">${escapeHtml(state.opportunityChannelDraftsError)}</span></div>`
+    : "";
   const policyNotes = Array.isArray(opportunityPayload.policy_context) ? opportunityPayload.policy_context : [];
   const policyHtml = policyNotes.length ? policyNotes.map((note) => `
     <tr>
@@ -4743,6 +4755,7 @@ function renderWorkflowProfilesWorkspace() {
     const review = record.safe_read_key ? reviewPayloads[record.safe_read_key] : null;
     const draft = state.opportunityReviewDrafts[record.safe_read_key] || {};
     const latest = review && review.latest_event ? review.latest_event : null;
+    const currentReviewState = review ? (review.current_state || "PENDING_REVIEW") : "PENDING_REVIEW";
     const reviewHistory = review && Array.isArray(review.history) && review.history.length
       ? review.history.map((event) => `
         <tr>
@@ -4756,7 +4769,7 @@ function renderWorkflowProfilesWorkspace() {
     const reviewDiagnostics = review && Array.isArray(review.diagnostics) && review.diagnostics.length
       ? review.diagnostics.map((item) => `<div class="notice"><strong>${escapeHtml(item.code || "DIAGNOSTIC")}</strong><span class="meta">${escapeHtml(item.message || "")}</span></div>`).join("")
       : "";
-    const defaultReviewState = draft.new_state || ((review.current_state || "PENDING_REVIEW") === "PENDING_REVIEW" ? "SHORTLISTED" : review.current_state || "PENDING_REVIEW");
+    const defaultReviewState = draft.new_state || (currentReviewState === "PENDING_REVIEW" ? "SHORTLISTED" : currentReviewState);
     const reviewForm = review && review.eligible ? `
       <div class="mini-grid" style="margin-top:12px">
         <label class="check"><strong>New State</strong><select data-review-state="${escapeHtml(record.safe_read_key || "")}">
@@ -4774,7 +4787,7 @@ function renderWorkflowProfilesWorkspace() {
       <details open style="margin-top:12px">
         <summary>Manual Review Ledger</summary>
         <div class="stack" style="margin-top:12px">
-          <div class="check"><strong>Current Review State</strong><div>${pill(review ? review.current_state : "PENDING_REVIEW")}</div></div>
+          <div class="check"><strong>Current Review State</strong><div>${pill(currentReviewState)}</div></div>
           <div class="check"><strong>Latest Reviewer</strong><div class="meta">${escapeHtml(latest ? latest.reviewer : "NOT_AVAILABLE")}</div></div>
           <div class="check"><strong>Latest Review Time</strong><div class="meta">${escapeHtml(latest ? latest.recorded_at : "NOT_AVAILABLE")}</div></div>
           <div class="check"><strong>Latest Reason</strong><div class="meta">${escapeHtml(latest ? latest.reason : "NOT_AVAILABLE")}</div></div>
@@ -4786,6 +4799,77 @@ function renderWorkflowProfilesWorkspace() {
           <thead><tr><th>Recorded</th><th>State</th><th>Reviewer</th><th>Reason</th></tr></thead>
           <tbody>${reviewHistory}</tbody>
         </table>
+      </details>
+    `;
+    const channelDraft = record.safe_read_key ? channelDraftPayloads[record.safe_read_key] : null;
+    const channelDraftError = record.safe_read_key ? channelDraftErrors[record.safe_read_key] : "";
+    const draftBusy = state.opportunityChannelDraftAction.busy && state.opportunityChannelDraftAction.safeReadKey === record.safe_read_key;
+    const draftDiagnostics = channelDraft && Array.isArray(channelDraft.diagnostics) && channelDraft.diagnostics.length
+      ? channelDraft.diagnostics.map((item) => `<div class="notice"><strong>${escapeHtml(item.code || "DIAGNOSTIC")}</strong><span class="meta">${escapeHtml(item.message || "")}</span></div>`).join("")
+      : "";
+    const draftFieldRows = channelDraft && Array.isArray(channelDraft.field_provenance) && channelDraft.field_provenance.length
+      ? channelDraft.field_provenance.map((field) => `
+        <tr>
+          <td><strong>${escapeHtml(field.field_name || "field")}</strong></td>
+          <td>${comparisonValueHtml(field.value)}</td>
+          <td>${escapeHtml(field.provenance_type || "NOT_AVAILABLE")}</td>
+          <td>${escapeHtml(field.evidence_state || "NOT_AVAILABLE")}</td>
+          <td class="mono">${escapeHtml(field.source_ref || "NOT_AVAILABLE")}</td>
+        </tr>
+      `).join("")
+      : `<tr><td colspan="5" class="meta">Open the preview to load proposed Channel Profile fields.</td></tr>`;
+    const draftSource = channelDraft ? (channelDraft.source_opportunity || {}) : {};
+    const draftLineage = channelDraft ? (channelDraft.review_lineage || {}) : {};
+    const draftReadiness = channelDraft ? (channelDraft.readiness || {}) : {};
+    const draftOwnerFields = Array.isArray(draftReadiness.owner_decision_fields) ? draftReadiness.owner_decision_fields : [];
+    const draftMissingFields = Array.isArray(draftReadiness.missing_required_fields) ? draftReadiness.missing_required_fields : [];
+    const draftPolicyFields = Array.isArray(draftReadiness.policy_context_fields) ? draftReadiness.policy_context_fields : [];
+    const draftWarnings = Array.isArray(draftReadiness.warnings) ? draftReadiness.warnings : [];
+    const draftBlockers = Array.isArray(draftReadiness.blockers) ? draftReadiness.blockers : [];
+    const draftUnavailableReason = !record.safe_read_key
+      ? "Draft unavailable: persisted identity is required."
+      : (currentReviewState !== "SHORTLISTED"
+        ? `Draft unavailable: ${currentReviewState} is not SHORTLISTED.`
+        : "Open the preview to inspect draft readiness from local evidence.");
+    const draftBody = channelDraft ? `
+      <div class="mini-grid" style="margin-top:12px">
+        <div class="card"><strong>Readiness</strong><div>${pill(draftReadiness.overall_state || channelDraft.draft_status || "UNKNOWN")}</div></div>
+        <div class="card"><strong>Draft Identity</strong><div class="meta mono">${escapeHtml(channelDraft.draft_identity || "NOT_PERSISTED")}</div></div>
+        <div class="card"><strong>Profile Contract</strong><div class="meta">${escapeHtml(channelDraft.profile_contract_version || "NOT_AVAILABLE")}</div></div>
+        <div class="card"><strong>Draft Fingerprint</strong><div class="meta mono">${escapeHtml(channelDraft.draft_fingerprint || "NOT_AVAILABLE")}</div></div>
+      </div>
+      <div class="stack" style="margin-top:12px">
+        <div class="check"><strong>Preview Label</strong><div class="meta">PREVIEW ONLY — NOT A CREATED CHANNEL</div></div>
+        <div class="check"><strong>Source Opportunity</strong><div class="meta">${escapeHtml(draftSource.source_type || "UNKNOWN")} / ${escapeHtml(draftSource.opportunity_level || "UNKNOWN")} / ${escapeHtml(draftSource.opportunity_id || "MISSING")}</div></div>
+        <div class="check"><strong>Latest Review</strong><div class="meta">${escapeHtml(draftLineage.projected_state || "PENDING_REVIEW")} by ${escapeHtml(draftLineage.reviewer || "NOT_AVAILABLE")} — ${escapeHtml(draftLineage.reason || "NOT_AVAILABLE")}</div></div>
+        <div class="check"><strong>Review Fingerprint</strong><div class="meta mono">${escapeHtml(draftLineage.review_source_fingerprint || "NOT_AVAILABLE")}</div></div>
+        <div class="check"><strong>Current Evidence Fingerprint</strong><div class="meta mono">${escapeHtml(draftLineage.current_source_fingerprint || "NOT_AVAILABLE")}</div></div>
+        <div class="check"><strong>Evidence Changed Since Review</strong><div>${pill(draftLineage.source_evidence_changed_since_review ? "SOURCE_EVIDENCE_CHANGED_SINCE_REVIEW" : "UNCHANGED")}</div></div>
+        <div class="check"><strong>SHORTLISTED</strong><div class="meta">Selected for further evaluation, not approved for channel creation.</div></div>
+        <div class="check"><strong>READY_FOR_OWNER_REVIEW</strong><div class="meta">Draft is ready for owner review, not for automatic creation.</div></div>
+        <div class="check"><strong>Missing Required Fields</strong><div class="meta">${escapeHtml(draftMissingFields.length ? draftMissingFields.join(", ") : "NONE")}</div></div>
+        <div class="check"><strong>Owner Decision Fields</strong><div class="meta">${escapeHtml(draftOwnerFields.length ? draftOwnerFields.join(", ") : "NONE")}</div></div>
+        <div class="check"><strong>Policy Context Fields</strong><div class="meta">${escapeHtml(draftPolicyFields.length ? draftPolicyFields.join(", ") : "NONE")}</div></div>
+        <div class="check"><strong>Blockers</strong><div class="meta">${escapeHtml(draftBlockers.length ? draftBlockers.map((item) => item.code || "BLOCKER").join(", ") : "NONE")}</div></div>
+        <div class="check"><strong>Warnings</strong><div class="meta">${escapeHtml(draftWarnings.length ? draftWarnings.map((item) => item.code || "WARNING").join(", ") : "NONE")}</div></div>
+      </div>
+      ${draftDiagnostics}
+      <table class="compact-table" style="margin-top:12px">
+        <thead><tr><th>Field</th><th>Value</th><th>Provenance</th><th>Evidence State</th><th>Source</th></tr></thead>
+        <tbody>${draftFieldRows}</tbody>
+      </table>
+    ` : `
+      ${channelDraftError ? `<div class="notice" style="margin-top:12px"><strong>Draft preview unavailable</strong><span class="meta">${escapeHtml(channelDraftError)}</span></div>` : ""}
+      <div class="notice" style="margin-top:12px"><strong>Draft unavailable</strong><span class="meta">${escapeHtml(draftUnavailableReason)}</span></div>
+    `;
+    const channelDraftHtml = `
+      <details style="margin-top:12px">
+        <summary>Channel Draft Readiness</summary>
+        <div class="row" style="margin-top:12px">
+          <button class="secondary" data-view-channel-draft="${escapeHtml(record.safe_read_key || "")}"${!record.safe_read_key || draftBusy ? " disabled" : ""}>${escapeHtml(draftBusy ? "Loading Draft Preview" : "View Channel Draft")}</button>
+          <span class="meta">PREVIEW ONLY — NOT A CREATED CHANNEL</span>
+        </div>
+        ${draftBody}
       </details>
     `;
     return `
@@ -4816,6 +4900,7 @@ function renderWorkflowProfilesWorkspace() {
           ${diagnostics}
         </details>
         ${reviewHtml}
+        ${channelDraftHtml}
       </section>
     `;
   }).join("") : `
@@ -4840,6 +4925,7 @@ function renderWorkflowProfilesWorkspace() {
       <div class="check" style="margin-top:12px"><strong>Opportunity Evidence Source</strong><div class="meta mono">${escapeHtml(opportunityPayload.registry_location || "NOT_AVAILABLE")}</div></div>
       <div class="check" style="margin-top:12px"><strong>Opportunity Write Actions</strong><div class="meta">${escapeHtml((opportunityPayload.write_actions || []).length ? opportunityPayload.write_actions.join(", ") : "NONE")}</div></div>
       ${reviewErrorHtml}
+      ${channelDraftErrorHtml}
     </section>
     <section class="panel">
       <div class="workspace-block-header">
@@ -6183,6 +6269,33 @@ async function loadOpportunityReviews() {
   }
 }
 
+async function loadOpportunityChannelDraft(safeReadKey) {
+  if (!safeReadKey) return;
+  const requestId = ++state.opportunityChannelDraftRequestId;
+  state.opportunityChannelDraftAction = { busy: true, safeReadKey, requestId };
+  state.opportunityChannelDraftsError = "";
+  state.opportunityChannelDraftErrors = { ...state.opportunityChannelDraftErrors, [safeReadKey]: "" };
+  render();
+  try {
+    const data = await v2Api(`niche-opportunities/${encodeURIComponent(safeReadKey)}/channel-draft`);
+    if (requestId !== state.opportunityChannelDraftRequestId) return;
+    state.opportunityChannelDrafts = { ...state.opportunityChannelDrafts, [safeReadKey]: data };
+    state.opportunityChannelDraftErrors = { ...state.opportunityChannelDraftErrors, [safeReadKey]: "" };
+  } catch (error) {
+    if (requestId !== state.opportunityChannelDraftRequestId) return;
+    state.opportunityChannelDraftErrors = {
+      ...state.opportunityChannelDraftErrors,
+      [safeReadKey]: describeError(error, "Could not load channel draft readiness.")
+    };
+    state.opportunityChannelDraftsError = describeError(error, "Could not load channel draft readiness.");
+  } finally {
+    if (requestId === state.opportunityChannelDraftRequestId) {
+      state.opportunityChannelDraftAction = { busy: false, safeReadKey: null, requestId };
+      render();
+    }
+  }
+}
+
 async function recordOpportunityReview(safeReadKey) {
   const draft = state.opportunityReviewDrafts[safeReadKey] || {};
   const current = state.opportunityReviews[safeReadKey] || {};
@@ -6326,6 +6439,11 @@ document.getElementById("profilesWorkspace").addEventListener("click", (event) =
   const reviewButton = event.target.closest("[data-record-review]");
   if (reviewButton) {
     recordOpportunityReview(reviewButton.getAttribute("data-record-review") || "");
+    return;
+  }
+  const channelDraftButton = event.target.closest("[data-view-channel-draft]");
+  if (channelDraftButton) {
+    loadOpportunityChannelDraft(channelDraftButton.getAttribute("data-view-channel-draft") || "");
   }
 });
 document.getElementById("profilesWorkspace").addEventListener("input", (event) => {
