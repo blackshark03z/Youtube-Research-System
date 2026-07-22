@@ -17,6 +17,14 @@ def _file_hashes(root: Path) -> dict[str, str]:
     return hashes
 
 
+def _file_mtimes(root: Path) -> dict[str, int]:
+    mtimes = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            mtimes[path.relative_to(root).as_posix()] = path.stat().st_mtime_ns
+    return mtimes
+
+
 def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -179,6 +187,7 @@ def test_unknown_detail_route_does_not_crash(tmp_path: Path) -> None:
 def test_niche_opportunity_endpoint_is_read_only_and_does_not_write_files(tmp_path: Path) -> None:
     root = _runtime_with_candidates(tmp_path)
     before = _file_hashes(root)
+    before_mtimes = _file_mtimes(root)
 
     for _ in range(2):
         status, payload = ui_server.dispatch_v2_request(
@@ -193,6 +202,7 @@ def test_niche_opportunity_endpoint_is_read_only_and_does_not_write_files(tmp_pa
         assert "scan" not in payload
 
     assert _file_hashes(root) == before
+    assert _file_mtimes(root) == before_mtimes
 
 
 def test_mist_specific_policy_context_is_channel_or_workflow_policy() -> None:
