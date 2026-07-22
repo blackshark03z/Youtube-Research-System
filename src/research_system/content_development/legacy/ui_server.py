@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import channel_analytics_collector, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_registry, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace
+from . import channel_analytics_collector, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_registry, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1193,6 +1193,19 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                 channel_id=channel_id,
             )
 
+        if method == "GET" and parts[0:3] == ["api", "v2", "niche-opportunities"]:
+            safe_read_key = parts[3] if len(parts) >= 4 else None
+            if len(parts) > 4:
+                raise _v2_error("INVALID_REQUEST", "Invalid niche opportunity route.", 404)
+            return 200, niche_opportunity_registry.build_niche_opportunity_registry_view(
+                root,
+                safe_read_key=safe_read_key,
+                channel_id=(query.get("channel_id") or [""])[0] or None,
+                opportunity_level=(query.get("opportunity_level") or [""])[0] or None,
+                source_type=(query.get("source_type") or [""])[0] or None,
+                validation_state=(query.get("validation_state") or [""])[0] or None,
+            )
+
         if method == "GET" and parts == ["api", "v2", "oauth", "start"]:
             channel_slug = (query.get("channel_slug") or [""])[0]
             mode = (query.get("mode") or [""])[0]
@@ -1797,6 +1810,7 @@ const state = {
   selectedChannelAnalytics: null,
   channelProfiles: null,
   workflowProfiles: null,
+  nicheOpportunities: null,
   projects: [],
   selectedProjectSlug: null,
   selectedProjectDetail: null,
@@ -1823,6 +1837,7 @@ const state = {
   isLoadingSummary: false,
   isLoadingChannelProfiles: false,
   isLoadingWorkflowProfiles: false,
+  isLoadingNicheOpportunities: false,
   isLoadingChannelAnalytics: false,
   isLoadingProjects: false,
   isLoadingProjectDetail: false,
@@ -1836,6 +1851,7 @@ const state = {
   workflowError: "",
   channelProfilesError: "",
   workflowProfilesError: "",
+  nicheOpportunitiesError: "",
   bundleError: "",
   summaryRequestId: 0,
   summaryAbortController: null,
@@ -1846,6 +1862,7 @@ const state = {
   workflowRequestId: 0,
   channelProfilesRequestId: 0,
   workflowProfilesRequestId: 0,
+  nicheOpportunitiesRequestId: 0,
   bundleAction: { busy: false, channelSlug: null, projectSlug: null, stepId: null, requestId: 0 },
   parseOutputAction: { busy: false, channelSlug: null, projectSlug: null, workflowId: null, workflowVersion: null, stepId: null, bundleSha256: null, outputText: "", requestId: 0 },
   saveCandidateAction: { busy: false, channelSlug: null, projectSlug: null, workflowId: null, workflowVersion: null, stepId: null, bundleSha256: null, rawOutputSha256: null, expectedStateRevision: null, requestId: 0 },
@@ -4437,19 +4454,19 @@ function renderAnalyticsWorkspace() {
 function renderWorkflowProfilesWorkspace() {
   const panel = document.getElementById("workflowProfilesPanel");
   if (!panel) return;
-  if (state.isLoadingChannelProfiles || state.isLoadingWorkflowProfiles) {
+  if (state.isLoadingChannelProfiles || state.isLoadingWorkflowProfiles || state.isLoadingNicheOpportunities) {
     panel.innerHTML = `
       <section class="panel">
         <div class="check"><strong>Profiles</strong>${pill("LOADING")}</div>
-        <div class="meta">Loading registered channel and workflow profiles...</div>
+        <div class="meta">Loading registered channel, workflow, and opportunity evidence...</div>
       </section>
     `;
     return;
   }
-  if (state.channelProfilesError || state.workflowProfilesError) {
+  if (state.channelProfilesError || state.workflowProfilesError || state.nicheOpportunitiesError) {
     panel.innerHTML = `
       <section class="panel">
-        <div class="notice"><strong>Profiles unavailable</strong><span class="meta">${escapeHtml(state.channelProfilesError || state.workflowProfilesError)}</span></div>
+        <div class="notice"><strong>Profiles unavailable</strong><span class="meta">${escapeHtml(state.channelProfilesError || state.workflowProfilesError || state.nicheOpportunitiesError)}</span></div>
       </section>
     `;
     return;
@@ -4611,18 +4628,94 @@ function renderWorkflowProfilesWorkspace() {
       </div>
     </section>
   `;
+  const opportunityPayload = state.nicheOpportunities || {};
+  const opportunities = Array.isArray(opportunityPayload.records) ? opportunityPayload.records : [];
+  const policyNotes = Array.isArray(opportunityPayload.policy_context) ? opportunityPayload.policy_context : [];
+  const policyHtml = policyNotes.length ? policyNotes.map((note) => `
+    <tr>
+      <td>${escapeHtml(note.label || "Policy")}</td>
+      <td>${escapeHtml(note.metadata_class || "MISSING")}</td>
+      <td class="mono">${escapeHtml(note.source || "NOT_AVAILABLE")}</td>
+    </tr>
+  `).join("") : `<tr><td colspan="3" class="meta">No channel/workflow policy context is available.</td></tr>`;
+  const opportunityCards = opportunities.length ? opportunities.map((record) => {
+    const demand = record.demand_evidence_summary || {};
+    const competition = record.competition_evidence_summary || {};
+    const trend = record.trend_freshness_evidence || {};
+    const diagnostics = Array.isArray(record.diagnostics) && record.diagnostics.length
+      ? record.diagnostics.map((item) => `<div class="notice"><strong>${escapeHtml(item.code || "DIAGNOSTIC")}</strong><span class="meta">${escapeHtml(item.message || "")}</span></div>`).join("")
+      : "";
+    return `
+      <section class="panel">
+        <div class="workspace-block-header">
+          <div>
+            <h3 style="margin:0">${escapeHtml(record.label || "Opportunity Evidence")}</h3>
+            <div class="meta">${escapeHtml(record.source_type || "UNKNOWN_SOURCE")} / ${escapeHtml(record.opportunity_level || "UNKNOWN_LEVEL")} / ${escapeHtml(record.source_classification || "UNKNOWN_CLASSIFICATION")}</div>
+          </div>
+          <div>${pill(record.validation_state || record.status || "UNKNOWN")}</div>
+        </div>
+        <div class="mini-grid" style="margin-top:12px">
+          <div class="card"><strong>Opportunity ID</strong><div class="meta mono">${escapeHtml(record.opportunity_id || record.topic_candidate_id || record.identity_status || "MISSING")}</div></div>
+          <div class="card"><strong>Identity</strong><div>${pill(record.identity_status || "MISSING")}</div></div>
+          <div class="card"><strong>Channel</strong><div class="meta mono">${escapeHtml(record.channel_id || "NOT_CONFIGURED")}</div></div>
+          <div class="card"><strong>Linked topics</strong><div class="meta">${escapeHtml(String(record.linked_topic_candidate_count ?? "NOT_AVAILABLE"))}</div></div>
+        </div>
+        <details open style="margin-top:12px">
+          <summary>Evidence Summary</summary>
+          <div class="stack" style="margin-top:12px">
+            <div class="check"><strong>Source</strong><div class="meta mono">${escapeHtml(record.source_ref || "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Summary</strong><div class="meta">${escapeHtml(record.summary || "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Demand</strong><div class="meta">${escapeHtml(demand.status || "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Competition</strong><div class="meta">${escapeHtml(competition.status || "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Trend / Freshness</strong><div class="meta">${escapeHtml(trend.status || "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Production Fit</strong><div class="meta">${escapeHtml(record.production_fit_notes || "NOT_PROVEN")}</div></div>
+          </div>
+          ${diagnostics}
+        </details>
+      </section>
+    `;
+  }).join("") : `
+    <section class="panel">
+      <div class="empty-state">
+        <strong>No niche opportunity evidence found</strong>
+        <div class="meta">${escapeHtml(opportunityPayload.diagnostic ? `${opportunityPayload.diagnostic.code}: ${opportunityPayload.diagnostic.message}` : "No market_candidates.json or topic_candidates.json evidence is available.")}</div>
+      </div>
+    </section>
+  `;
   panel.innerHTML = `
     <section class="panel">
       <div class="workspace-block-header">
         <div>
-          <h3 style="margin:0">Profiles</h3>
-          <div class="meta">Read-only registry views. They cannot add, edit, save, delete, activate, migrate, run, approve, export, or start production.</div>
+          <h3 style="margin:0">Profiles / Opportunities</h3>
+          <div class="meta">Read-only registry views. They cannot add, edit, save, delete, activate, migrate, scan, refresh from YouTube, create, approve, reject, export, or start production.</div>
         </div>
-        <div>${pill(channelPayload.status || payload.status || "UNKNOWN")}</div>
+        <div>${pill(channelPayload.status || payload.status || opportunityPayload.status || "UNKNOWN")}</div>
       </div>
       <div class="check" style="margin-top:12px"><strong>Channel Registry Source</strong><div class="meta mono">${escapeHtml(channelPayload.registry_location || "NOT_AVAILABLE")}</div></div>
       <div class="check" style="margin-top:12px"><strong>Registry Source</strong><div class="meta mono">${escapeHtml(payload.registry_location || "NOT_AVAILABLE")}</div></div>
+      <div class="check" style="margin-top:12px"><strong>Opportunity Evidence Source</strong><div class="meta mono">${escapeHtml(opportunityPayload.registry_location || "NOT_AVAILABLE")}</div></div>
+      <div class="check" style="margin-top:12px"><strong>Opportunity Write Actions</strong><div class="meta">${escapeHtml((opportunityPayload.write_actions || []).length ? opportunityPayload.write_actions.join(", ") : "NONE")}</div></div>
     </section>
+    <section class="panel">
+      <div class="workspace-block-header">
+        <div>
+          <h3 style="margin:0">Niche Opportunity Evidence</h3>
+          <div class="meta">MARKET_CANDIDATE records are shown as NICHE_LEVEL. TOPIC_CANDIDATE records are evidence only and stay TOPIC_LEVEL.</div>
+        </div>
+        <div>${pill(opportunityPayload.status || "UNKNOWN")}</div>
+      </div>
+      <table class="compact-table" style="margin-top:12px">
+        <thead>
+          <tr>
+            <th>Mist Context</th>
+            <th>Class</th>
+            <th>Source</th>
+          </tr>
+        </thead>
+        <tbody>${policyHtml}</tbody>
+      </table>
+    </section>
+    ${opportunityCards}
     ${channelCards}
     ${profileCards}
   `;
@@ -5851,6 +5944,27 @@ async function loadWorkflowProfiles() {
   }
 }
 
+async function loadNicheOpportunities() {
+  const requestId = ++state.nicheOpportunitiesRequestId;
+  state.isLoadingNicheOpportunities = true;
+  state.nicheOpportunitiesError = "";
+  render();
+  try {
+    const data = await v2Api("niche-opportunities");
+    if (requestId !== state.nicheOpportunitiesRequestId) return;
+    state.nicheOpportunities = data;
+  } catch (error) {
+    if (requestId !== state.nicheOpportunitiesRequestId) return;
+    state.nicheOpportunities = null;
+    state.nicheOpportunitiesError = describeError(error, "Could not load niche opportunity registry.");
+  } finally {
+    if (requestId === state.nicheOpportunitiesRequestId) {
+      state.isLoadingNicheOpportunities = false;
+      render();
+    }
+  }
+}
+
 async function loadChannelProfiles() {
   const requestId = ++state.channelProfilesRequestId;
   state.isLoadingChannelProfiles = true;
@@ -5880,6 +5994,7 @@ async function loadChannels() {
     const data = await v2Api("channels");
     await loadChannelProfiles();
     await loadWorkflowProfiles();
+    await loadNicheOpportunities();
     state.channels = Array.isArray(data.channels) ? data.channels : [];
     state.runtimeInfo = data && data.runtime ? data.runtime : null;
     const savedSlug = localStorage.getItem(SELECTED_CHANNEL_STORAGE_KEY);
