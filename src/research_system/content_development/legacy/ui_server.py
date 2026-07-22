@@ -1194,6 +1194,11 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
             )
 
         if method == "GET" and parts[0:3] == ["api", "v2", "niche-opportunities"]:
+            if len(parts) == 4 and parts[3] == "comparison":
+                return 200, niche_opportunity_registry.build_opportunity_evidence_comparison_view(
+                    root,
+                    candidate_keys=query.get("candidate") or None,
+                )
             safe_read_key = parts[3] if len(parts) >= 4 else None
             if len(parts) > 4:
                 raise _v2_error("INVALID_REQUEST", "Invalid niche opportunity route.", 404)
@@ -1811,6 +1816,8 @@ const state = {
   channelProfiles: null,
   workflowProfiles: null,
   nicheOpportunities: null,
+  opportunityComparison: null,
+  comparisonCandidateKeys: [],
   projects: [],
   selectedProjectSlug: null,
   selectedProjectDetail: null,
@@ -1838,6 +1845,7 @@ const state = {
   isLoadingChannelProfiles: false,
   isLoadingWorkflowProfiles: false,
   isLoadingNicheOpportunities: false,
+  isLoadingOpportunityComparison: false,
   isLoadingChannelAnalytics: false,
   isLoadingProjects: false,
   isLoadingProjectDetail: false,
@@ -1852,6 +1860,7 @@ const state = {
   channelProfilesError: "",
   workflowProfilesError: "",
   nicheOpportunitiesError: "",
+  opportunityComparisonError: "",
   bundleError: "",
   summaryRequestId: 0,
   summaryAbortController: null,
@@ -1863,6 +1872,7 @@ const state = {
   channelProfilesRequestId: 0,
   workflowProfilesRequestId: 0,
   nicheOpportunitiesRequestId: 0,
+  opportunityComparisonRequestId: 0,
   bundleAction: { busy: false, channelSlug: null, projectSlug: null, stepId: null, requestId: 0 },
   parseOutputAction: { busy: false, channelSlug: null, projectSlug: null, workflowId: null, workflowVersion: null, stepId: null, bundleSha256: null, outputText: "", requestId: 0 },
   saveCandidateAction: { busy: false, channelSlug: null, projectSlug: null, workflowId: null, workflowVersion: null, stepId: null, bundleSha256: null, rawOutputSha256: null, expectedStateRevision: null, requestId: 0 },
@@ -1905,6 +1915,15 @@ function pill(value) {
   const missing = ["MISSING", "DISCONNECTED", "FAILED", "ERROR"].includes(upper);
   const cls = ok ? "pass" : missing ? "missing" : "pending";
   return `<span class="pill ${cls}">${escapeHtml(friendlyStatusLabel(normalized))}</span>`;
+}
+
+function comparisonValueHtml(value) {
+  if (value === null || value === undefined || value === "") return `<span class="meta">MISSING</span>`;
+  if (Array.isArray(value) && !value.length) return `<span class="meta">MISSING</span>`;
+  if (typeof value === "object") {
+    return `<pre class="mono" style="white-space:pre-wrap;margin:0">${escapeHtml(JSON.stringify(value, null, 2))}</pre>`;
+  }
+  return escapeHtml(String(value));
 }
 
 function describeError(error, fallback) {
@@ -4630,6 +4649,64 @@ function renderWorkflowProfilesWorkspace() {
   `;
   const opportunityPayload = state.nicheOpportunities || {};
   const opportunities = Array.isArray(opportunityPayload.records) ? opportunityPayload.records : [];
+  const eligibleComparisonRecords = opportunities.filter((record) => record.opportunity_level === "NICHE_LEVEL" && record.safe_read_key);
+  const selectedComparisonKeys = Array.isArray(state.comparisonCandidateKeys) ? state.comparisonCandidateKeys : [];
+  const selectedComparisonSet = new Set(selectedComparisonKeys);
+  const comparisonPayload = state.opportunityComparison || {};
+  const comparisonDiagnostic = comparisonPayload.diagnostic || null;
+  const comparisonSelected = Array.isArray(comparisonPayload.selected_candidates) ? comparisonPayload.selected_candidates : [];
+  const comparisonDimensions = Array.isArray(comparisonPayload.dimensions) ? comparisonPayload.dimensions : [];
+  const comparisonSelectorHtml = opportunities.length ? opportunities.map((record) => {
+    const isEligible = record.opportunity_level === "NICHE_LEVEL" && record.safe_read_key;
+    const checked = record.safe_read_key && selectedComparisonSet.has(record.safe_read_key);
+    const disabled = !isEligible || (!checked && selectedComparisonKeys.length >= 4);
+    const helper = isEligible
+      ? `${record.source_type || "MARKET_CANDIDATE"} / ${record.validation_state || record.status || "UNKNOWN"}`
+      : `NOT_ELIGIBLE_FOR_NICHE_COMPARISON / ${record.opportunity_level || "UNKNOWN"}`;
+    return `
+      <label class="check">
+        <input type="checkbox" data-comparison-candidate="${escapeHtml(record.safe_read_key || "")}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}>
+        <strong>${escapeHtml(record.label || record.safe_read_key || "Missing identity")}</strong>
+        <div class="meta">${escapeHtml(helper)}</div>
+      </label>
+    `;
+  }).join("") : `<div class="empty-state"><strong>No persisted niche candidates</strong><div class="meta">No local market candidate evidence is available for comparison.</div></div>`;
+  const comparisonButtonDisabled = selectedComparisonKeys.length < 2 || selectedComparisonKeys.length > 4 || state.isLoadingOpportunityComparison;
+  const comparisonMatrixRows = comparisonDimensions.length ? comparisonDimensions.map((dimension) => {
+    const values = Array.isArray(dimension.values) ? dimension.values : [];
+    const cells = comparisonSelected.map((candidate) => {
+      const value = values.find((item) => item.safe_read_key === candidate.safe_read_key) || {};
+      return `<td><div>${comparisonValueHtml(value.value)}</div><div class="meta">${escapeHtml(value.evidence_state || "MISSING")} / ${escapeHtml(value.units || "NOT_AVAILABLE")}</div><div class="meta mono">${escapeHtml(value.source_ref || "NOT_AVAILABLE")}</div></td>`;
+    }).join("");
+    const diagnostics = Array.isArray(dimension.diagnostics) && dimension.diagnostics.length
+      ? `<div class="meta">${escapeHtml(dimension.diagnostics.map((item) => item.code || "DIAGNOSTIC").join(", "))}</div>`
+      : "";
+    return `
+      <tr>
+        <td><strong>${escapeHtml(dimension.display_name || dimension.dimension_key || "Evidence")}</strong><div class="meta">${escapeHtml(dimension.dimension_class || "GENERIC_EVIDENCE_DIMENSION")}</div>${diagnostics}</td>
+        <td>${pill(dimension.comparability_status || "UNKNOWN")}</td>
+        ${cells}
+      </tr>
+    `;
+  }).join("") : "";
+  const comparisonColumnHeaders = comparisonSelected.map((candidate) => `
+    <th>${escapeHtml(candidate.label || candidate.safe_read_key || "Candidate")}<div class="meta mono">${escapeHtml(candidate.persisted_identity || candidate.identity_status || "MISSING")}</div></th>
+  `).join("");
+  const comparisonMatrixHtml = comparisonDimensions.length ? `
+    <table class="compact-table" style="margin-top:12px">
+      <thead>
+        <tr>
+          <th>Dimension</th>
+          <th>Status</th>
+          ${comparisonColumnHeaders}
+        </tr>
+      </thead>
+      <tbody>${comparisonMatrixRows}</tbody>
+    </table>
+  ` : `<div class="empty-state"><strong>${escapeHtml(comparisonDiagnostic ? comparisonDiagnostic.code : "NO_COMPARISON_LOADED")}</strong><div class="meta">${escapeHtml(comparisonDiagnostic ? comparisonDiagnostic.message : "Select 2-4 NICHE_LEVEL candidates to compare local evidence.")}</div></div>`;
+  const comparisonErrorHtml = state.opportunityComparisonError
+    ? `<div class="notice"><strong>Comparison unavailable</strong><span class="meta">${escapeHtml(state.opportunityComparisonError)}</span></div>`
+    : "";
   const policyNotes = Array.isArray(opportunityPayload.policy_context) ? opportunityPayload.policy_context : [];
   const policyHtml = policyNotes.length ? policyNotes.map((note) => `
     <tr>
@@ -4714,6 +4791,23 @@ function renderWorkflowProfilesWorkspace() {
         </thead>
         <tbody>${policyHtml}</tbody>
       </table>
+    </section>
+    <section class="panel">
+      <div class="workspace-block-header">
+        <div>
+          <h3 style="margin:0">Opportunity Evidence Comparison</h3>
+          <div class="meta">Read-only side-by-side comparison for 2-4 NICHE_LEVEL candidates. It shows raw persisted evidence only, with no aggregate score, ranking, or winner.</div>
+        </div>
+        <div>${pill(comparisonPayload.status || (eligibleComparisonRecords.length < 2 ? "INSUFFICIENT_CANDIDATES_FOR_COMPARISON" : "READY"))}</div>
+      </div>
+      <div class="mini-grid" style="margin-top:12px">${comparisonSelectorHtml}</div>
+      <div class="row" style="margin-top:12px">
+        <button id="compareOpportunityEvidenceBtn" class="secondary"${comparisonButtonDisabled ? " disabled" : ""}>Compare Evidence</button>
+        <span class="meta">${escapeHtml(String(selectedComparisonKeys.length))} selected / max ${escapeHtml(String(comparisonPayload.max_candidates || 4))}</span>
+      </div>
+      <div class="check" style="margin-top:12px"><strong>Eligible Level</strong><div class="meta">NICHE_LEVEL only. TOPIC_LEVEL records are marked NOT_ELIGIBLE_FOR_NICHE_COMPARISON.</div></div>
+      ${comparisonErrorHtml}
+      ${state.isLoadingOpportunityComparison ? `<div class="check" style="margin-top:12px"><strong>Comparison</strong>${pill("LOADING")}</div>` : comparisonMatrixHtml}
     </section>
     ${opportunityCards}
     ${channelCards}
@@ -5953,6 +6047,14 @@ async function loadNicheOpportunities() {
     const data = await v2Api("niche-opportunities");
     if (requestId !== state.nicheOpportunitiesRequestId) return;
     state.nicheOpportunities = data;
+    const records = Array.isArray(data.records) ? data.records : [];
+    const eligibleKeys = records
+      .filter((record) => record.opportunity_level === "NICHE_LEVEL" && record.safe_read_key)
+      .map((record) => record.safe_read_key);
+    state.comparisonCandidateKeys = state.comparisonCandidateKeys.filter((key) => eligibleKeys.includes(key));
+    if (!state.comparisonCandidateKeys.length) {
+      state.comparisonCandidateKeys = eligibleKeys.slice(0, 2);
+    }
   } catch (error) {
     if (requestId !== state.nicheOpportunitiesRequestId) return;
     state.nicheOpportunities = null;
@@ -5960,6 +6062,31 @@ async function loadNicheOpportunities() {
   } finally {
     if (requestId === state.nicheOpportunitiesRequestId) {
       state.isLoadingNicheOpportunities = false;
+      render();
+    }
+  }
+}
+
+async function loadOpportunityComparison(candidateKeys = null) {
+  const requestId = ++state.opportunityComparisonRequestId;
+  const keys = Array.isArray(candidateKeys) ? candidateKeys : state.comparisonCandidateKeys;
+  state.isLoadingOpportunityComparison = true;
+  state.opportunityComparisonError = "";
+  render();
+  try {
+    const params = new URLSearchParams();
+    keys.forEach((key) => params.append("candidate", key));
+    const suffix = params.toString() ? `?${params.toString()}` : "";
+    const data = await v2Api(`niche-opportunities/comparison${suffix}`);
+    if (requestId !== state.opportunityComparisonRequestId) return;
+    state.opportunityComparison = data;
+  } catch (error) {
+    if (requestId !== state.opportunityComparisonRequestId) return;
+    state.opportunityComparison = null;
+    state.opportunityComparisonError = describeError(error, "Could not load opportunity evidence comparison.");
+  } finally {
+    if (requestId === state.opportunityComparisonRequestId) {
+      state.isLoadingOpportunityComparison = false;
       render();
     }
   }
@@ -5995,6 +6122,7 @@ async function loadChannels() {
     await loadChannelProfiles();
     await loadWorkflowProfiles();
     await loadNicheOpportunities();
+    await loadOpportunityComparison();
     state.channels = Array.isArray(data.channels) ? data.channels : [];
     state.runtimeInfo = data && data.runtime ? data.runtime : null;
     const savedSlug = localStorage.getItem(SELECTED_CHANNEL_STORAGE_KEY);
@@ -6038,6 +6166,27 @@ document.getElementById("workspaceNav").addEventListener("click", (event) => {
   const button = event.target.closest("[data-workspace]");
   if (!button) return;
   setActiveWorkspace(button.getAttribute("data-workspace") || "overview");
+});
+document.getElementById("profilesWorkspace").addEventListener("change", (event) => {
+  const input = event.target.closest("[data-comparison-candidate]");
+  if (!input) return;
+  const key = input.getAttribute("data-comparison-candidate") || "";
+  if (!key) return;
+  const selected = new Set(state.comparisonCandidateKeys);
+  if (input.checked) {
+    if (selected.size < 4) selected.add(key);
+  } else {
+    selected.delete(key);
+  }
+  state.comparisonCandidateKeys = Array.from(selected);
+  state.opportunityComparison = null;
+  state.opportunityComparisonError = "";
+  render();
+});
+document.getElementById("profilesWorkspace").addEventListener("click", (event) => {
+  if (event.target.id === "compareOpportunityEvidenceBtn") {
+    loadOpportunityComparison(state.comparisonCandidateKeys);
+  }
 });
 document.getElementById("analyticsPanel").addEventListener("click", (event) => {
   const discoverButton = event.target.closest("#discoverAnalyticsBtn");

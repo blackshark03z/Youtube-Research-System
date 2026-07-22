@@ -11,6 +11,16 @@ NOT_PROVEN = "NOT_PROVEN"
 
 MARKET_SOURCE = "market_candidates.json"
 TOPIC_SOURCE = "topic_candidates.json"
+MAX_COMPARISON_CANDIDATES = 4
+COMPARABILITY_STATUSES = [
+    "COMPARABLE",
+    "PARTIALLY_COMPARABLE",
+    "NOT_COMPARABLE",
+    "MISSING",
+    "NOT_PROVEN",
+    "DIFFERENT_UNITS",
+    "POLICY_CONTEXT_ONLY",
+]
 
 
 def _safe_diagnostic(code: str, message: str, source_ref: str | None = None) -> dict[str, str]:
@@ -73,6 +83,29 @@ def _metric_summary(metrics: Any) -> dict[str, Any]:
     if not isinstance(metrics, dict) or not metrics:
         return {"status": NOT_AVAILABLE, "metrics": {}}
     return {"status": "AVAILABLE", "metrics": metrics}
+
+
+def _raw_persisted_scores(record: dict[str, Any]) -> list[dict[str, Any]]:
+    score_keys = (
+        "opportunity_score",
+        "outlier_score",
+        "velocity_score",
+        "trend_score",
+        "demand_score",
+        "competition_score",
+    )
+    scores = []
+    for key in score_keys:
+        if key in record:
+            scores.append(
+                {
+                    "key": key,
+                    "value": record.get(key),
+                    "scale": record.get(f"{key}_scale") or NOT_PROVEN,
+                    "methodology": record.get(f"{key}_methodology") or NOT_PROVEN,
+                }
+            )
+    return scores
 
 
 def _validation_state(record: dict[str, Any], manifest: dict[str, Any] | None) -> str:
@@ -177,6 +210,7 @@ def _market_record(
         else NOT_AVAILABLE,
         "evidence_artifact_count": len(record.get("public_demand_evidence") or []),
         "production_fit_notes": NOT_PROVEN,
+        "raw_persisted_scores": _raw_persisted_scores(record),
         "channel_workflow_policy_notes": _policy_notes(),
         "linked_topic_candidate_count": _topic_link_count(record, topics),
         "validation_state": _validation_state(record, manifest),
@@ -219,6 +253,7 @@ def _topic_record(root: Path, source: Path, record: dict[str, Any], manifest: di
         "production_fit_notes": record.get("extensions", {}).get("long_form_feasibility", NOT_PROVEN)
         if isinstance(record.get("extensions"), dict)
         else NOT_PROVEN,
+        "raw_persisted_scores": _raw_persisted_scores(record),
         "channel_workflow_policy_notes": _policy_notes(),
         "linked_topic_candidate_count": NOT_AVAILABLE,
         "validation_state": _validation_state(record, manifest),
@@ -313,3 +348,286 @@ def build_niche_opportunity_registry_view(
             "stable_opportunity_identity": "YES when market_candidate_id or topic_candidate_id is present; MISSING otherwise",
         },
     }
+
+
+def _candidate_summary(record: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "safe_read_key": record.get("safe_read_key"),
+        "persisted_identity": record.get("opportunity_id"),
+        "label": record.get("label") or NOT_AVAILABLE,
+        "channel_id": record.get("channel_id") or NOT_CONFIGURED,
+        "source_ref": record.get("source_ref") or NOT_AVAILABLE,
+        "identity_status": record.get("identity_status") or "MISSING",
+    }
+
+
+def _value_state(value: Any) -> str:
+    if value is None or value == "" or value == [] or value == {}:
+        return "MISSING"
+    if isinstance(value, dict) and value.get("status") in {NOT_AVAILABLE, NOT_CONFIGURED}:
+        return "MISSING"
+    if isinstance(value, dict) and value.get("status") == NOT_PROVEN:
+        return NOT_PROVEN
+    if isinstance(value, str) and value in {NOT_AVAILABLE, NOT_CONFIGURED}:
+        return "MISSING"
+    if value == NOT_PROVEN:
+        return NOT_PROVEN
+    return "AVAILABLE"
+
+
+def _candidate_value(record: dict[str, Any], key: str) -> Any:
+    if key == "audience_or_market":
+        return record.get("audience_or_market") or NOT_AVAILABLE
+    if key == "demand_evidence":
+        return record.get("demand_evidence_summary") or NOT_AVAILABLE
+    if key == "demand_evidence_artifact_count":
+        return record.get("evidence_artifact_count", NOT_AVAILABLE)
+    if key == "competition_evidence":
+        return record.get("competition_evidence_summary") or NOT_AVAILABLE
+    if key == "competitor_count":
+        return record.get("competitor_count", NOT_AVAILABLE)
+    if key == "trend_freshness_evidence":
+        return record.get("trend_freshness_evidence") or NOT_AVAILABLE
+    if key == "production_fit":
+        return record.get("production_fit_notes", NOT_PROVEN)
+    if key == "raw_persisted_scores":
+        return record.get("raw_persisted_scores") or []
+    if key == "validation_state":
+        return record.get("validation_state") or NOT_PROVEN
+    if key == "channel_binding":
+        return record.get("channel_id") or NOT_CONFIGURED
+    if key == "linked_topic_candidate_count":
+        return record.get("linked_topic_candidate_count", NOT_AVAILABLE)
+    if key == "created_updated":
+        return {"created_at": record.get("created_at") or NOT_AVAILABLE, "updated_at": record.get("updated_at") or NOT_AVAILABLE}
+    if key == "policy_context":
+        return record.get("channel_workflow_policy_notes") or []
+    return NOT_AVAILABLE
+
+
+def _unit_for(record: dict[str, Any], key: str) -> str:
+    if key in {"demand_evidence_artifact_count", "evidence_artifact_count"}:
+        return "artifacts"
+    if key == "competitor_count":
+        return "channels"
+    if key == "linked_topic_candidate_count":
+        return "topic_candidates"
+    if key == "raw_persisted_scores":
+        scores = record.get("raw_persisted_scores") or []
+        if not scores:
+            return NOT_PROVEN
+        scales = sorted({str(item.get("scale") or NOT_PROVEN) for item in scores})
+        return "; ".join(scales)
+    value = _candidate_value(record, key)
+    if isinstance(value, dict) and isinstance(value.get("metrics"), dict):
+        metrics = value.get("metrics") or {}
+        unit = metrics.get("unit") or metrics.get("units")
+        return str(unit) if unit else NOT_PROVEN
+    return NOT_AVAILABLE
+
+
+def _dimension_status(key: str, values: list[dict[str, Any]]) -> str:
+    if key == "policy_context":
+        return "POLICY_CONTEXT_ONLY"
+    states = [item["evidence_state"] for item in values]
+    if all(state == "MISSING" for state in states):
+        return "MISSING"
+    if all(state == NOT_PROVEN for state in states):
+        return NOT_PROVEN
+    if any(state == "MISSING" for state in states):
+        return "PARTIALLY_COMPARABLE"
+    if any(state == NOT_PROVEN for state in states):
+        return "PARTIALLY_COMPARABLE"
+    units = [item.get("units") for item in values if item.get("units") not in {None, NOT_AVAILABLE, NOT_PROVEN}]
+    if len(set(units)) > 1:
+        return "DIFFERENT_UNITS"
+    if key == "raw_persisted_scores" and any(item.get("units") == NOT_PROVEN for item in values):
+        return NOT_PROVEN
+    return "COMPARABLE"
+
+
+def _dimension(
+    records: list[dict[str, Any]],
+    *,
+    key: str,
+    display_name: str,
+    value_type: str,
+    generic: bool = True,
+) -> dict[str, Any]:
+    values = []
+    source_refs = []
+    diagnostics = []
+    for record in records:
+        value = _candidate_value(record, key)
+        state = _value_state(value)
+        units = _unit_for(record, key)
+        source_ref = record.get("source_ref") or NOT_AVAILABLE
+        source_refs.append(source_ref)
+        if key == "raw_persisted_scores" and state == "AVAILABLE":
+            raw_scores = value if isinstance(value, list) else []
+            if any(item.get("methodology") == NOT_PROVEN for item in raw_scores):
+                diagnostics.append(_safe_diagnostic("SCORE_METHODOLOGY_NOT_PROVEN", "Persisted score methodology is not recorded.", source_ref))
+        values.append(
+            {
+                "safe_read_key": record.get("safe_read_key"),
+                "value": value,
+                "evidence_state": state,
+                "units": units,
+                "value_type": value_type,
+                "source_ref": source_ref,
+            }
+        )
+    status = _dimension_status(key, values)
+    return {
+        "dimension_key": key,
+        "display_name": display_name,
+        "dimension_class": "GENERIC_EVIDENCE_DIMENSION" if generic else "CHANNEL_OR_WORKFLOW_POLICY_CONTEXT",
+        "values": values,
+        "comparability_status": status,
+        "units": values[0]["units"] if values and status != "DIFFERENT_UNITS" else "MIXED",
+        "value_type": value_type,
+        "source_refs": sorted(set(source_refs)),
+        "diagnostics": diagnostics,
+    }
+
+
+def _comparison_payload(
+    registry_payload: dict[str, Any],
+    *,
+    candidate_keys: list[str] | None = None,
+) -> dict[str, Any]:
+    diagnostics: list[dict[str, str]] = list(registry_payload.get("diagnostics") or [])
+    all_records = list(registry_payload.get("records") or [])
+    records_by_key = {record.get("safe_read_key"): record for record in all_records if record.get("safe_read_key")}
+    eligible_records = [record for record in all_records if record.get("opportunity_level") == "NICHE_LEVEL"]
+    ineligible_records = [
+        {
+            "safe_read_key": record.get("safe_read_key"),
+            "label": record.get("label") or NOT_AVAILABLE,
+            "opportunity_level": record.get("opportunity_level") or "UNKNOWN",
+            "diagnostic": _safe_diagnostic(
+                "NOT_ELIGIBLE_FOR_NICHE_COMPARISON",
+                "Only NICHE_LEVEL evidence can be used as a niche comparison column.",
+                record.get("source_ref"),
+            ),
+        }
+        for record in all_records
+        if record.get("opportunity_level") != "NICHE_LEVEL"
+    ]
+
+    selected: list[dict[str, Any]] = []
+    if candidate_keys:
+        if len(candidate_keys) > MAX_COMPARISON_CANDIDATES:
+            return _empty_comparison(
+                registry_payload,
+                "TOO_MANY_CANDIDATES_FOR_COMPARISON",
+                f"Select no more than {MAX_COMPARISON_CANDIDATES} candidates.",
+                ineligible_records,
+                extra={"requested_keys": candidate_keys},
+            )
+        for key in candidate_keys:
+            record = records_by_key.get(key)
+            if not record:
+                return _empty_comparison(
+                    registry_payload,
+                    "NICHE_COMPARISON_CANDIDATE_NOT_FOUND",
+                    "A requested comparison candidate was not found.",
+                    ineligible_records,
+                    extra={"requested_keys": candidate_keys, "unknown_key": key},
+                )
+            if record.get("opportunity_level") != "NICHE_LEVEL":
+                return _empty_comparison(
+                    registry_payload,
+                    "NOT_ELIGIBLE_FOR_NICHE_COMPARISON",
+                    "A requested candidate is not NICHE_LEVEL evidence.",
+                    ineligible_records,
+                    extra={"requested_keys": candidate_keys, "ineligible_key": key},
+                )
+            selected.append(record)
+    else:
+        selected = eligible_records[:MAX_COMPARISON_CANDIDATES]
+
+    if len(selected) < 2:
+        return _empty_comparison(
+            registry_payload,
+            "INSUFFICIENT_CANDIDATES_FOR_COMPARISON",
+            "At least two NICHE_LEVEL candidates are required for comparison.",
+            ineligible_records,
+            extra={"eligible_candidate_count": len(eligible_records), "requested_keys": candidate_keys or []},
+        )
+
+    dimensions = [
+        _dimension(selected, key="audience_or_market", display_name="Audience / Target Market", value_type="object"),
+        _dimension(selected, key="demand_evidence", display_name="Demand Evidence", value_type="evidence_summary"),
+        _dimension(selected, key="demand_evidence_artifact_count", display_name="Demand Evidence Artifact Count", value_type="number"),
+        _dimension(selected, key="competition_evidence", display_name="Competition Evidence", value_type="metric_map"),
+        _dimension(selected, key="competitor_count", display_name="Competitor Count", value_type="number"),
+        _dimension(selected, key="trend_freshness_evidence", display_name="Trend / Freshness Evidence", value_type="metric_map"),
+        _dimension(selected, key="production_fit", display_name="Production Fit Evidence", value_type="text"),
+        _dimension(selected, key="raw_persisted_scores", display_name="Raw Persisted Scores", value_type="raw_score_list"),
+        _dimension(selected, key="validation_state", display_name="Validation State", value_type="text"),
+        _dimension(selected, key="channel_binding", display_name="Channel Binding", value_type="text"),
+        _dimension(selected, key="linked_topic_candidate_count", display_name="Linked Topic Candidate Count", value_type="number"),
+        _dimension(selected, key="created_updated", display_name="Created / Updated Timestamp", value_type="object"),
+        _dimension(selected, key="policy_context", display_name="Channel / Workflow Policy Context", value_type="policy_list", generic=False),
+    ]
+    for dimension in dimensions:
+        diagnostics.extend(dimension.get("diagnostics") or [])
+    return {
+        "read_only": True,
+        "write_actions": [],
+        "comparison_id": "NOT_PERSISTED",
+        "status": "AVAILABLE",
+        "diagnostic": None,
+        "diagnostics": diagnostics,
+        "max_candidates": MAX_COMPARISON_CANDIDATES,
+        "selected_candidates": [_candidate_summary(record) for record in selected],
+        "ineligible_records": ineligible_records,
+        "dimensions": dimensions,
+        "comparability_statuses": COMPARABILITY_STATUSES,
+        "ordering": "REQUESTED_ORDER" if candidate_keys else "STABLE_REGISTRY_ORDER",
+        "aggregate_score": None,
+        "ranking": None,
+        "winner": None,
+        "source_registry_status": registry_payload.get("status") or "UNKNOWN",
+    }
+
+
+def _empty_comparison(
+    registry_payload: dict[str, Any],
+    code: str,
+    message: str,
+    ineligible_records: list[dict[str, Any]],
+    *,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    diagnostic = _safe_diagnostic(code, message)
+    payload = {
+        "read_only": True,
+        "write_actions": [],
+        "comparison_id": "NOT_PERSISTED",
+        "status": "UNAVAILABLE",
+        "diagnostic": diagnostic,
+        "diagnostics": list(registry_payload.get("diagnostics") or []) + [diagnostic],
+        "max_candidates": MAX_COMPARISON_CANDIDATES,
+        "selected_candidates": [],
+        "ineligible_records": ineligible_records,
+        "dimensions": [],
+        "comparability_statuses": COMPARABILITY_STATUSES,
+        "aggregate_score": None,
+        "ranking": None,
+        "winner": None,
+        "source_registry_status": registry_payload.get("status") or "UNKNOWN",
+    }
+    if extra:
+        payload.update(extra)
+    return payload
+
+
+def build_opportunity_evidence_comparison_view(
+    root: Path | str,
+    *,
+    candidate_keys: list[str] | None = None,
+) -> dict[str, Any]:
+    registry_payload = build_niche_opportunity_registry_view(root)
+    return _comparison_payload(registry_payload, candidate_keys=candidate_keys)
