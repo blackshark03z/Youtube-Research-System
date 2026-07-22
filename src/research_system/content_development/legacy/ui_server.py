@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import channel_analytics_collector, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_registry, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry
+from . import channel_analytics_collector, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_registry, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1199,7 +1199,9 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                     root,
                     candidate_keys=query.get("candidate") or None,
                 )
-            safe_read_key = parts[3] if len(parts) >= 4 else None
+            if len(parts) == 5 and parts[4] == "review":
+                return 200, opportunity_review_ledger.build_review_view(root, urllib.parse.unquote(parts[3]))
+            safe_read_key = urllib.parse.unquote(parts[3]) if len(parts) >= 4 else None
             if len(parts) > 4:
                 raise _v2_error("INVALID_REQUEST", "Invalid niche opportunity route.", 404)
             return 200, niche_opportunity_registry.build_niche_opportunity_registry_view(
@@ -1210,6 +1212,12 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                 source_type=(query.get("source_type") or [""])[0] or None,
                 validation_state=(query.get("validation_state") or [""])[0] or None,
             )
+
+        if method == "POST" and parts[0:3] == ["api", "v2", "niche-opportunities"] and len(parts) == 5 and parts[4] == "review":
+            try:
+                return 200, opportunity_review_ledger.record_review_event(root, urllib.parse.unquote(parts[3]), payload or {})
+            except opportunity_review_ledger.OpportunityReviewLedgerError as exc:
+                raise _v2_error(exc.code, exc.message, exc.status) from exc
 
         if method == "GET" and parts == ["api", "v2", "oauth", "start"]:
             channel_slug = (query.get("channel_slug") or [""])[0]
@@ -1818,6 +1826,8 @@ const state = {
   nicheOpportunities: null,
   opportunityComparison: null,
   comparisonCandidateKeys: [],
+  opportunityReviews: {},
+  opportunityReviewDrafts: {},
   projects: [],
   selectedProjectSlug: null,
   selectedProjectDetail: null,
@@ -1846,6 +1856,7 @@ const state = {
   isLoadingWorkflowProfiles: false,
   isLoadingNicheOpportunities: false,
   isLoadingOpportunityComparison: false,
+  isLoadingOpportunityReviews: false,
   isLoadingChannelAnalytics: false,
   isLoadingProjects: false,
   isLoadingProjectDetail: false,
@@ -1861,6 +1872,7 @@ const state = {
   workflowProfilesError: "",
   nicheOpportunitiesError: "",
   opportunityComparisonError: "",
+  opportunityReviewsError: "",
   bundleError: "",
   summaryRequestId: 0,
   summaryAbortController: null,
@@ -1873,6 +1885,8 @@ const state = {
   workflowProfilesRequestId: 0,
   nicheOpportunitiesRequestId: 0,
   opportunityComparisonRequestId: 0,
+  opportunityReviewsRequestId: 0,
+  opportunityReviewAction: { busy: false, safeReadKey: null, requestId: 0 },
   bundleAction: { busy: false, channelSlug: null, projectSlug: null, stepId: null, requestId: 0 },
   parseOutputAction: { busy: false, channelSlug: null, projectSlug: null, workflowId: null, workflowVersion: null, stepId: null, bundleSha256: null, outputText: "", requestId: 0 },
   saveCandidateAction: { busy: false, channelSlug: null, projectSlug: null, workflowId: null, workflowVersion: null, stepId: null, bundleSha256: null, rawOutputSha256: null, expectedStateRevision: null, requestId: 0 },
@@ -4707,6 +4721,10 @@ function renderWorkflowProfilesWorkspace() {
   const comparisonErrorHtml = state.opportunityComparisonError
     ? `<div class="notice"><strong>Comparison unavailable</strong><span class="meta">${escapeHtml(state.opportunityComparisonError)}</span></div>`
     : "";
+  const reviewPayloads = state.opportunityReviews || {};
+  const reviewErrorHtml = state.opportunityReviewsError
+    ? `<div class="notice" style="margin-top:12px"><strong>Review ledger unavailable</strong><span class="meta">${escapeHtml(state.opportunityReviewsError)}</span></div>`
+    : "";
   const policyNotes = Array.isArray(opportunityPayload.policy_context) ? opportunityPayload.policy_context : [];
   const policyHtml = policyNotes.length ? policyNotes.map((note) => `
     <tr>
@@ -4722,6 +4740,54 @@ function renderWorkflowProfilesWorkspace() {
     const diagnostics = Array.isArray(record.diagnostics) && record.diagnostics.length
       ? record.diagnostics.map((item) => `<div class="notice"><strong>${escapeHtml(item.code || "DIAGNOSTIC")}</strong><span class="meta">${escapeHtml(item.message || "")}</span></div>`).join("")
       : "";
+    const review = record.safe_read_key ? reviewPayloads[record.safe_read_key] : null;
+    const draft = state.opportunityReviewDrafts[record.safe_read_key] || {};
+    const latest = review && review.latest_event ? review.latest_event : null;
+    const reviewHistory = review && Array.isArray(review.history) && review.history.length
+      ? review.history.map((event) => `
+        <tr>
+          <td>${escapeHtml(event.recorded_at || "NOT_AVAILABLE")}</td>
+          <td>${escapeHtml(event.previous_state || "NOT_AVAILABLE")} -> ${escapeHtml(event.new_state || "NOT_AVAILABLE")}</td>
+          <td>${escapeHtml(event.reviewer || "NOT_AVAILABLE")}</td>
+          <td>${escapeHtml(event.reason || "NOT_AVAILABLE")}</td>
+        </tr>
+      `).join("")
+      : `<tr><td colspan="4" class="meta">No review events recorded.</td></tr>`;
+    const reviewDiagnostics = review && Array.isArray(review.diagnostics) && review.diagnostics.length
+      ? review.diagnostics.map((item) => `<div class="notice"><strong>${escapeHtml(item.code || "DIAGNOSTIC")}</strong><span class="meta">${escapeHtml(item.message || "")}</span></div>`).join("")
+      : "";
+    const defaultReviewState = draft.new_state || ((review.current_state || "PENDING_REVIEW") === "PENDING_REVIEW" ? "SHORTLISTED" : review.current_state || "PENDING_REVIEW");
+    const reviewForm = review && review.eligible ? `
+      <div class="mini-grid" style="margin-top:12px">
+        <label class="check"><strong>New State</strong><select data-review-state="${escapeHtml(record.safe_read_key || "")}">
+          ${(review.allowed_states || []).map((stateName) => `<option value="${escapeHtml(stateName)}"${defaultReviewState === stateName ? " selected" : ""}>${escapeHtml(stateName)}</option>`).join("")}
+        </select></label>
+        <label class="check"><strong>Reviewer</strong><input data-review-reviewer="${escapeHtml(record.safe_read_key || "")}" value="${escapeHtml(draft.reviewer || "")}" placeholder="Reviewer name"></label>
+        <label class="check"><strong>Reason</strong><textarea data-review-reason="${escapeHtml(record.safe_read_key || "")}" placeholder="Required reason">${escapeHtml(draft.reason || "")}</textarea></label>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="secondary" data-record-review="${escapeHtml(record.safe_read_key || "")}"${state.opportunityReviewAction.busy && state.opportunityReviewAction.safeReadKey === record.safe_read_key ? " disabled" : ""}>Record Review</button>
+        <span class="meta">SHORTLISTED: Selected for further evaluation, not approved for execution.</span>
+      </div>
+    ` : `<div class="notice" style="margin-top:12px"><strong>${escapeHtml(review && review.diagnostic ? review.diagnostic.code : "NOT_ELIGIBLE_FOR_OPPORTUNITY_REVIEW")}</strong><span class="meta">${escapeHtml(review && review.diagnostic ? review.diagnostic.message : "This record cannot receive a manual opportunity review event.")}</span></div>`;
+    const reviewHtml = `
+      <details open style="margin-top:12px">
+        <summary>Manual Review Ledger</summary>
+        <div class="stack" style="margin-top:12px">
+          <div class="check"><strong>Current Review State</strong><div>${pill(review ? review.current_state : "PENDING_REVIEW")}</div></div>
+          <div class="check"><strong>Latest Reviewer</strong><div class="meta">${escapeHtml(latest ? latest.reviewer : "NOT_AVAILABLE")}</div></div>
+          <div class="check"><strong>Latest Review Time</strong><div class="meta">${escapeHtml(latest ? latest.recorded_at : "NOT_AVAILABLE")}</div></div>
+          <div class="check"><strong>Latest Reason</strong><div class="meta">${escapeHtml(latest ? latest.reason : "NOT_AVAILABLE")}</div></div>
+          <div class="check"><strong>Source Fingerprint</strong><div class="meta mono">${escapeHtml(review ? review.current_source_fingerprint : "NOT_AVAILABLE")}</div></div>
+        </div>
+        ${reviewDiagnostics}
+        ${reviewForm}
+        <table class="compact-table" style="margin-top:12px">
+          <thead><tr><th>Recorded</th><th>State</th><th>Reviewer</th><th>Reason</th></tr></thead>
+          <tbody>${reviewHistory}</tbody>
+        </table>
+      </details>
+    `;
     return `
       <section class="panel">
         <div class="workspace-block-header">
@@ -4749,6 +4815,7 @@ function renderWorkflowProfilesWorkspace() {
           </div>
           ${diagnostics}
         </details>
+        ${reviewHtml}
       </section>
     `;
   }).join("") : `
@@ -4772,6 +4839,7 @@ function renderWorkflowProfilesWorkspace() {
       <div class="check" style="margin-top:12px"><strong>Registry Source</strong><div class="meta mono">${escapeHtml(payload.registry_location || "NOT_AVAILABLE")}</div></div>
       <div class="check" style="margin-top:12px"><strong>Opportunity Evidence Source</strong><div class="meta mono">${escapeHtml(opportunityPayload.registry_location || "NOT_AVAILABLE")}</div></div>
       <div class="check" style="margin-top:12px"><strong>Opportunity Write Actions</strong><div class="meta">${escapeHtml((opportunityPayload.write_actions || []).length ? opportunityPayload.write_actions.join(", ") : "NONE")}</div></div>
+      ${reviewErrorHtml}
     </section>
     <section class="panel">
       <div class="workspace-block-header">
@@ -6092,6 +6160,61 @@ async function loadOpportunityComparison(candidateKeys = null) {
   }
 }
 
+async function loadOpportunityReviews() {
+  const requestId = ++state.opportunityReviewsRequestId;
+  const records = state.nicheOpportunities && Array.isArray(state.nicheOpportunities.records) ? state.nicheOpportunities.records : [];
+  const keys = records.filter((record) => record.safe_read_key).map((record) => record.safe_read_key);
+  state.isLoadingOpportunityReviews = true;
+  state.opportunityReviewsError = "";
+  render();
+  try {
+    const pairs = await Promise.all(keys.map(async (key) => [key, await v2Api(`niche-opportunities/${encodeURIComponent(key)}/review`)]));
+    if (requestId !== state.opportunityReviewsRequestId) return;
+    state.opportunityReviews = Object.fromEntries(pairs);
+  } catch (error) {
+    if (requestId !== state.opportunityReviewsRequestId) return;
+    state.opportunityReviews = {};
+    state.opportunityReviewsError = describeError(error, "Could not load opportunity review ledger.");
+  } finally {
+    if (requestId === state.opportunityReviewsRequestId) {
+      state.isLoadingOpportunityReviews = false;
+      render();
+    }
+  }
+}
+
+async function recordOpportunityReview(safeReadKey) {
+  const draft = state.opportunityReviewDrafts[safeReadKey] || {};
+  const current = state.opportunityReviews[safeReadKey] || {};
+  const requestId = ++state.opportunityReviewAction.requestId;
+  state.opportunityReviewAction = { busy: true, safeReadKey, requestId };
+  state.opportunityReviewsError = "";
+  render();
+  try {
+    const defaultNewState = (current.current_state || "PENDING_REVIEW") === "PENDING_REVIEW" ? "SHORTLISTED" : current.current_state || "PENDING_REVIEW";
+    const data = await v2Api(`niche-opportunities/${encodeURIComponent(safeReadKey)}/review`, {
+      method: "POST",
+      body: JSON.stringify({
+        new_state: draft.new_state || defaultNewState,
+        reason: draft.reason || "",
+        reviewer: draft.reviewer || "",
+        expected_previous_state: current.current_state || "PENDING_REVIEW"
+      })
+    });
+    if (requestId !== state.opportunityReviewAction.requestId) return;
+    state.opportunityReviews = { ...state.opportunityReviews, [safeReadKey]: data };
+    state.opportunityReviewDrafts = { ...state.opportunityReviewDrafts, [safeReadKey]: { new_state: data.current_state || "PENDING_REVIEW", reason: "", reviewer: draft.reviewer || "" } };
+  } catch (error) {
+    if (requestId !== state.opportunityReviewAction.requestId) return;
+    state.opportunityReviewsError = describeError(error, "Could not record opportunity review.");
+  } finally {
+    if (requestId === state.opportunityReviewAction.requestId) {
+      state.opportunityReviewAction = { busy: false, safeReadKey: null, requestId };
+      render();
+    }
+  }
+}
+
 async function loadChannelProfiles() {
   const requestId = ++state.channelProfilesRequestId;
   state.isLoadingChannelProfiles = true;
@@ -6122,6 +6245,7 @@ async function loadChannels() {
     await loadChannelProfiles();
     await loadWorkflowProfiles();
     await loadNicheOpportunities();
+    await loadOpportunityReviews();
     await loadOpportunityComparison();
     state.channels = Array.isArray(data.channels) ? data.channels : [];
     state.runtimeInfo = data && data.runtime ? data.runtime : null;
@@ -6169,23 +6293,58 @@ document.getElementById("workspaceNav").addEventListener("click", (event) => {
 });
 document.getElementById("profilesWorkspace").addEventListener("change", (event) => {
   const input = event.target.closest("[data-comparison-candidate]");
-  if (!input) return;
-  const key = input.getAttribute("data-comparison-candidate") || "";
-  if (!key) return;
-  const selected = new Set(state.comparisonCandidateKeys);
-  if (input.checked) {
-    if (selected.size < 4) selected.add(key);
-  } else {
-    selected.delete(key);
+  if (input) {
+    const key = input.getAttribute("data-comparison-candidate") || "";
+    if (!key) return;
+    const selected = new Set(state.comparisonCandidateKeys);
+    if (input.checked) {
+      if (selected.size < 4) selected.add(key);
+    } else {
+      selected.delete(key);
+    }
+    state.comparisonCandidateKeys = Array.from(selected);
+    state.opportunityComparison = null;
+    state.opportunityComparisonError = "";
+    render();
+    return;
   }
-  state.comparisonCandidateKeys = Array.from(selected);
-  state.opportunityComparison = null;
-  state.opportunityComparisonError = "";
-  render();
+  const reviewState = event.target.closest("[data-review-state]");
+  if (reviewState) {
+    const key = reviewState.getAttribute("data-review-state") || "";
+    state.opportunityReviewDrafts = {
+      ...state.opportunityReviewDrafts,
+      [key]: { ...(state.opportunityReviewDrafts[key] || {}), new_state: reviewState.value || "PENDING_REVIEW" }
+    };
+    render();
+  }
 });
 document.getElementById("profilesWorkspace").addEventListener("click", (event) => {
   if (event.target.id === "compareOpportunityEvidenceBtn") {
     loadOpportunityComparison(state.comparisonCandidateKeys);
+    return;
+  }
+  const reviewButton = event.target.closest("[data-record-review]");
+  if (reviewButton) {
+    recordOpportunityReview(reviewButton.getAttribute("data-record-review") || "");
+  }
+});
+document.getElementById("profilesWorkspace").addEventListener("input", (event) => {
+  const reviewer = event.target.closest("[data-review-reviewer]");
+  if (reviewer) {
+    const key = reviewer.getAttribute("data-review-reviewer") || "";
+    state.opportunityReviewDrafts = {
+      ...state.opportunityReviewDrafts,
+      [key]: { ...(state.opportunityReviewDrafts[key] || {}), reviewer: reviewer.value || "" }
+    };
+    return;
+  }
+  const reason = event.target.closest("[data-review-reason]");
+  if (reason) {
+    const key = reason.getAttribute("data-review-reason") || "";
+    state.opportunityReviewDrafts = {
+      ...state.opportunityReviewDrafts,
+      [key]: { ...(state.opportunityReviewDrafts[key] || {}), reason: reason.value || "" }
+    };
   }
 });
 document.getElementById("analyticsPanel").addEventListener("click", (event) => {
