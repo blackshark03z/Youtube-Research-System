@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger
+from . import channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1183,6 +1183,27 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                 workflow_id=workflow_id,
                 workflow_version=workflow_version,
             )
+
+        if (
+            method in {"GET", "POST"}
+            and len(parts) == 5
+            and parts[0:3] == ["api", "v2", "channel-profiles"]
+            and parts[4] == "projects"
+        ):
+            channel_id = urllib.parse.unquote(parts[3])
+            try:
+                if method == "GET":
+                    return 200, {
+                        "channel_id": channel_id,
+                        "projects": channel_project_bootstrap.list_project_bootstraps(root, channel_id),
+                    }
+                return 201, channel_project_bootstrap.create_project_bootstrap(
+                    root,
+                    channel_id,
+                    payload,
+                )
+            except channel_project_bootstrap.ChannelProjectBootstrapError as exc:
+                raise _v2_error(exc.code, exc.message, exc.status) from exc
 
         if method == "GET" and parts[0:3] == ["api", "v2", "channel-profiles"]:
             channel_id = parts[3] if len(parts) >= 4 else None
@@ -4541,6 +4562,31 @@ function renderWorkflowProfilesWorkspace() {
     const lifecycleState = profile.lifecycle_state || (profile.youtube_channel_id ? "BOUND" : "UNKNOWN");
     const externalIdentity = profile.external_youtube_identity || {};
     const bindBusy = state.profileLifecycleAction.busy && state.profileLifecycleAction.kind === "bind" && state.profileLifecycleAction.key === profile.channel_id;
+    const bootstrapBusy = state.profileLifecycleAction.busy && state.profileLifecycleAction.kind === "bootstrap" && state.profileLifecycleAction.key === profile.channel_id;
+    const projectBootstraps = Array.isArray(profile.project_bootstraps) ? profile.project_bootstraps : [];
+    const bootstrapRows = projectBootstraps.map((project) => {
+      const lineage = project.channel_profile_lineage || {};
+      const youtubeState = project.external_youtube_identity || {};
+      const workflowState = project.workflow || {};
+      const researchState = project.research || {};
+      return `
+        <div class="check">
+          <div class="workspace-block-header">
+            <div>
+              <strong>${escapeHtml(project.display_title || project.project_id || "Project Bootstrap")}</strong>
+              <div class="meta mono">${escapeHtml(project.project_id || "NOT_AVAILABLE")}</div>
+            </div>
+            <div>${pill(project.bootstrap_state || "UNKNOWN")}</div>
+          </div>
+          <div class="mini-grid" style="margin-top:8px">
+            <div><strong>Channel lineage</strong><div class="meta mono">${escapeHtml(`${lineage.channel_id || "NOT_AVAILABLE"} / ${lineage.lifecycle_state || "UNKNOWN"}`)}</div></div>
+            <div><strong>YouTube identity</strong><div class="meta">${escapeHtml(youtubeState.status || "UNKNOWN")}</div></div>
+            <div><strong>Workflow</strong><div class="meta">${escapeHtml(`${workflowState.status || "UNKNOWN"} / profile ${workflowState.channel_profile_state || "UNKNOWN"}`)}</div></div>
+            <div><strong>Research</strong><div class="meta">${escapeHtml(researchState.status === "NOT_STARTED" ? "Not started" : researchState.status || "UNKNOWN")}</div></div>
+          </div>
+        </div>
+      `;
+    }).join("");
     const bindForm = lifecycleState === "DRAFT_UNBOUND" ? `
       <details style="margin-top:12px">
         <summary>Bind YouTube Identity</summary>
@@ -4626,6 +4672,18 @@ function renderWorkflowProfilesWorkspace() {
           </div>
         </details>
         ${bindForm}
+        <details style="margin-top:12px">
+          <summary>Create Project Bootstrap</summary>
+          <div class="mini-grid" style="margin-top:12px">
+            <label><strong>Project identity</strong><input data-bootstrap-project-id="${escapeHtml(profile.channel_id || "")}" maxlength="128" autocomplete="off" placeholder="project_identity"></label>
+            <label><strong>Display title</strong><input data-bootstrap-display-title="${escapeHtml(profile.channel_id || "")}" maxlength="160" autocomplete="off" placeholder="Project display title"></label>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="primary" data-create-project-bootstrap="${escapeHtml(profile.channel_id || "")}"${bootstrapBusy ? " disabled" : ""}>${escapeHtml(bootstrapBusy ? "Creating Bootstrap" : "Create Project Bootstrap")}</button>
+          </div>
+          <div class="meta" style="margin-top:8px">Creates identity, workspace, lineage, and initial state only. Research remains not started.</div>
+        </details>
+        ${bootstrapRows ? `<div class="stack" style="margin-top:12px">${bootstrapRows}</div>` : `<div class="notice" style="margin-top:12px"><strong>No project bootstraps</strong><span class="meta">Research has not started.</span></div>`}
       </section>
     `;
   }).join("") : `
@@ -6505,6 +6563,46 @@ async function bindYouTubeIdentityAction(channelId) {
   }
 }
 
+async function createProjectBootstrapAction(channelId) {
+  const projectIdInput = profileLifecycleInput("data-bootstrap-project-id", channelId);
+  const displayTitleInput = profileLifecycleInput("data-bootstrap-display-title", channelId);
+  const projectId = projectIdInput ? projectIdInput.value.trim() : "";
+  const displayTitle = displayTitleInput ? displayTitleInput.value.trim() : "";
+  if (!projectId || !displayTitle) {
+    state.profileLifecycleFeedback = { kind: "error", key: channelId, text: "Project identity and display title are required." };
+    render();
+    return;
+  }
+  const requestId = ++state.profileLifecycleAction.requestId;
+  state.profileLifecycleAction = { busy: true, kind: "bootstrap", key: channelId, requestId };
+  state.profileLifecycleFeedback = { kind: "", key: channelId, text: "" };
+  render();
+  try {
+    const created = await v2Api(`channel-profiles/${encodeURIComponent(channelId)}/projects`, {
+      method: "POST",
+      body: JSON.stringify({
+        project_id: projectId,
+        display_title: displayTitle
+      })
+    });
+    if (requestId !== state.profileLifecycleAction.requestId) return;
+    state.profileLifecycleFeedback = {
+      kind: "success",
+      key: channelId,
+      text: `${created.display_title} is ${created.bootstrap_state}. Research not started.`
+    };
+    await loadChannelProfiles();
+  } catch (error) {
+    if (requestId !== state.profileLifecycleAction.requestId) return;
+    state.profileLifecycleFeedback = { kind: "error", key: channelId, text: describeError(error, "Could not create the project bootstrap.") };
+  } finally {
+    if (requestId === state.profileLifecycleAction.requestId) {
+      state.profileLifecycleAction = { busy: false, kind: null, key: null, requestId };
+      render();
+    }
+  }
+}
+
 async function loadChannels() {
   state.isLoadingChannels = true;
   state.errorMessage = "";
@@ -6610,6 +6708,11 @@ document.getElementById("profilesWorkspace").addEventListener("click", (event) =
   const bindIdentityButton = event.target.closest("[data-bind-youtube-identity]");
   if (bindIdentityButton) {
     bindYouTubeIdentityAction(bindIdentityButton.getAttribute("data-bind-youtube-identity") || "");
+    return;
+  }
+  const bootstrapButton = event.target.closest("[data-create-project-bootstrap]");
+  if (bootstrapButton) {
+    createProjectBootstrapAction(bootstrapButton.getAttribute("data-create-project-bootstrap") || "");
   }
 });
 document.getElementById("profilesWorkspace").addEventListener("input", (event) => {

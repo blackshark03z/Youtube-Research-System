@@ -3,7 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import channel_profile_lifecycle, channel_projects, channel_workspace, channel_workflow
+from . import (
+    channel_profile_lifecycle,
+    channel_project_bootstrap,
+    channel_projects,
+    channel_workspace,
+    channel_workflow,
+)
 
 
 MIST_OF_AGES_POLICY = {
@@ -95,7 +101,8 @@ def _profile_from_channel(root: Path, channel: dict[str, Any]) -> dict[str, Any]
     channel_slug = channel["channel_slug"]
     paths = channel_workspace.canonical_channel_paths(root, channel_slug)
     workflow_binding, workflow_diagnostic = _workflow_binding_for_channel(root, channel_slug)
-    project_count = len(channel_projects.list_channel_projects(root, channel_slug))
+    project_bootstraps = channel_project_bootstrap.list_project_bootstraps(root, channel_slug)
+    project_count = len(channel_projects.list_channel_projects(root, channel_slug)) + len(project_bootstraps)
     policy = _policy_for_channel(channel_slug)
     diagnostics = []
     if workflow_diagnostic:
@@ -148,6 +155,7 @@ def _profile_from_channel(root: Path, channel: dict[str, Any]) -> dict[str, Any]
             "metadata_class": "EXISTING_PERSISTED_METADATA" if paths.channel_learnings_master.exists() else "MISSING",
         },
         "active_project_count": project_count,
+        "project_bootstraps": project_bootstraps,
         "generic_core": [
             "channel identity",
             "workspace",
@@ -201,6 +209,7 @@ def _profile_from_lifecycle(root: Path, lifecycle: dict[str, Any]) -> dict[str, 
     project_count = 0
     if paths.projects_dir.exists():
         project_count = sum(1 for entry in paths.projects_dir.iterdir() if entry.is_dir() and not entry.name.startswith("."))
+    project_bootstraps = channel_project_bootstrap.list_project_bootstraps(root, lifecycle["channel_id"])
     return {
         "channel_id": lifecycle["channel_id"],
         "channel_slug": channel_slug,
@@ -254,6 +263,7 @@ def _profile_from_lifecycle(root: Path, lifecycle: dict[str, Any]) -> dict[str, 
             "metadata_class": "MISSING",
         },
         "active_project_count": project_count,
+        "project_bootstraps": project_bootstraps,
         "generic_core": [
             "channel identity",
             "workspace",
