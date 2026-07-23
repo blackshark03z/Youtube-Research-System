@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import bounded_research_foundation, channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger, research_execution_plan
+from . import bounded_provider_evidence, bounded_research_foundation, channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger, research_execution_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -933,6 +933,8 @@ def build_app_context(
     oauth_flow_starter=None,
     oauth_transport=None,
     path_opener=None,
+    research_provider_client=None,
+    research_environment=None,
 ) -> dict:
     return {
         "root": Path(root or ROOT).resolve(),
@@ -950,6 +952,8 @@ def build_app_context(
         "oauth_flow_starter": oauth_flow_starter or channel_oauth_browser.start_oauth_browser_flow,
         "oauth_transport": oauth_transport or default_transport,
         "path_opener": path_opener or (lambda path: os.startfile(str(path))),
+        "research_provider_client": research_provider_client,
+        "research_environment": research_environment,
     }
 
 
@@ -1092,6 +1096,12 @@ def _map_workflow_write_error(exc: channel_workflow_write.ChannelWorkflowWriteEr
 
 def _map_bounded_research_error(
     exc: bounded_research_foundation.BoundedResearchFoundationError,
+) -> V2Error:
+    return _v2_error(exc.code, exc.message, exc.status)
+
+
+def _map_bounded_provider_evidence_error(
+    exc: bounded_provider_evidence.BoundedProviderEvidenceError,
 ) -> V2Error:
     return _v2_error(exc.code, exc.message, exc.status)
 
@@ -1306,6 +1316,71 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                 }
             except bounded_research_foundation.BoundedResearchFoundationError as exc:
                 raise _map_bounded_research_error(exc) from exc
+
+        if (
+            method in {"GET", "POST"}
+            and len(parts) == 7
+            and parts[0:3] == ["api", "v2", "channel-profiles"]
+            and parts[4] == "projects"
+            and parts[6] == "historical-evidence-stage"
+        ):
+            channel_id = urllib.parse.unquote(parts[3])
+            project_id = urllib.parse.unquote(parts[5])
+            try:
+                if method == "POST":
+                    existing = bounded_provider_evidence.get_bounded_provider_evidence(
+                        root,
+                        channel_id,
+                        project_id,
+                    )
+                    result = bounded_provider_evidence.execute_bounded_provider_evidence(
+                        root,
+                        channel_id,
+                        project_id,
+                        payload,
+                        environment=ctx.get("research_environment"),
+                        provider_client=ctx.get("research_provider_client"),
+                    )
+                    return (200 if existing is not None else 201), result
+                return 200, {
+                    "channel_id": channel_id,
+                    "project_id": project_id,
+                    "workflow_binding": {
+                        "workflow_profile_id": (
+                            bounded_provider_evidence.WORKFLOW_PROFILE_ID
+                        ),
+                        "workflow_version": bounded_provider_evidence.WORKFLOW_VERSION,
+                        "workflow_definition_sha256": (
+                            bounded_provider_evidence.WORKFLOW_DEFINITION_SHA256
+                        ),
+                    },
+                    "stage_id": bounded_provider_evidence.STAGE_ID,
+                    "question_scope": bounded_provider_evidence.QUESTION_SCOPE,
+                    "provider": bounded_provider_evidence.PROVIDER_ID,
+                    "model": bounded_provider_evidence.MODEL_ID,
+                    "request_limit": 1,
+                    "source_item_limit_maximum": 10,
+                    "external_network_call": True,
+                    "possible_provider_cost": True,
+                    "stop_after_stage": True,
+                    "production_package": False,
+                    "live_execution_default": "DISABLED",
+                    "expected_artifact_path": (
+                        bounded_provider_evidence.ARTIFACT_RELATIVE_PATH
+                    ),
+                    "result": bounded_provider_evidence.get_bounded_provider_evidence(
+                        root,
+                        channel_id,
+                        project_id,
+                    ),
+                    "recovery": bounded_provider_evidence.get_recovery_state(
+                        root,
+                        channel_id,
+                        project_id,
+                    ),
+                }
+            except bounded_provider_evidence.BoundedProviderEvidenceError as exc:
+                raise _map_bounded_provider_evidence_error(exc) from exc
 
         if method == "GET" and parts[0:3] == ["api", "v2", "channel-profiles"]:
             channel_id = parts[3] if len(parts) >= 4 else None
@@ -4668,6 +4743,7 @@ function renderWorkflowProfilesWorkspace() {
     const projectBootstraps = Array.isArray(profile.project_bootstraps) ? profile.project_bootstraps : [];
     const researchPlans = Array.isArray(profile.research_execution_plans) ? profile.research_execution_plans : [];
     const boundedFoundations = Array.isArray(profile.bounded_research_foundations) ? profile.bounded_research_foundations : [];
+    const boundedProviderEvidence = Array.isArray(profile.bounded_provider_evidence) ? profile.bounded_provider_evidence : [];
     const bootstrapRows = projectBootstraps.map((project) => {
       const lineage = project.channel_profile_lineage || {};
       const youtubeState = project.external_youtube_identity || {};
@@ -4686,6 +4762,50 @@ function renderWorkflowProfilesWorkspace() {
       const boundedExecution = boundedResult && boundedResult.execution ? boundedResult.execution : null;
       const boundedArtifact = boundedResult && boundedResult.artifact ? boundedResult.artifact : null;
       const boundedBusy = state.profileLifecycleAction.busy && state.profileLifecycleAction.kind === "research-foundation" && state.profileLifecycleAction.key === planKey;
+      const providerEvidenceSummary = boundedProviderEvidence.find((item) => item.project_id === project.project_id) || {};
+      const providerEvidenceResult = providerEvidenceSummary.result || null;
+      const providerEvidenceExecution = providerEvidenceResult && providerEvidenceResult.execution ? providerEvidenceResult.execution : null;
+      const providerEvidenceArtifact = providerEvidenceResult && providerEvidenceResult.artifact ? providerEvidenceResult.artifact : null;
+      const providerRecovery = providerEvidenceSummary.recovery || null;
+      const providerEvidencePanel = boundedExecution ? (providerEvidenceExecution ? `
+        <div style="margin-top:12px">
+          <div class="workspace-block-header">
+            <div>
+              <strong>Historical Evidence Acquisition</strong>
+              <div class="meta mono">${escapeHtml(providerEvidenceExecution.stage_id || "acquire_historical_mechanism_evidence")}</div>
+            </div>
+            <div>${pill(providerEvidenceExecution.execution_state || "COMPLETED")}</div>
+          </div>
+          <div class="mini-grid" style="margin-top:8px">
+            <div><strong>Provider</strong><div class="meta mono">${escapeHtml(providerEvidenceExecution.provider || "NOT_AVAILABLE")}</div></div>
+            <div><strong>Model</strong><div class="meta mono">${escapeHtml(providerEvidenceExecution.model || "NOT_AVAILABLE")}</div></div>
+            <div><strong>Provider requests</strong><div class="meta">${escapeHtml(String(providerEvidenceExecution.provider_requests_performed || 0))}</div></div>
+            <div><strong>Accepted sources</strong><div class="meta">${escapeHtml(String(providerEvidenceArtifact ? providerEvidenceArtifact.accepted_item_count : 0))}</div></div>
+          </div>
+        </div>
+      ` : `
+        <div style="margin-top:12px">
+          <div class="workspace-block-header">
+            <div>
+              <strong>Historical Evidence Acquisition</strong>
+              <div class="meta">Preview only. Separate live owner authorization is required.</div>
+            </div>
+            <div>${pill(providerRecovery ? "RECOVERY_REQUIRED" : "DISABLED")}</div>
+          </div>
+          <div class="mini-grid" style="margin-top:8px">
+            <div><strong>Provider</strong><div class="meta mono">google_gemini_grounded_search</div></div>
+            <div><strong>Model</strong><div class="meta mono">gemini-2.5-pro</div></div>
+            <div><strong>Question scope</strong><div class="meta mono">question:historical_mechanisms</div></div>
+            <div><strong>Maximum requests</strong><div class="meta">1</div></div>
+            <div><strong>Maximum source items</strong><div class="meta">10</div></div>
+            <div><strong>External network call</strong><div class="meta">Yes</div></div>
+            <div><strong>Possible provider cost</strong><div class="meta">Yes</div></div>
+            <div><strong>Stop after stage</strong><div class="meta">Yes</div></div>
+            <div><strong>Production Package</strong><div class="meta">No</div></div>
+          </div>
+          <div class="notice" style="margin-top:8px"><strong>Live execution disabled</strong><span class="meta">No provider action is available in this preview. The Research-owned credential and exact bounded authorization are required at execution time.</span></div>
+        </div>
+      `) : "";
       const boundedPanel = plan ? (boundedExecution ? `
         <div style="margin-top:12px">
           <div class="workspace-block-header">
@@ -4701,6 +4821,7 @@ function renderWorkflowProfilesWorkspace() {
             <div><strong>Stop boundary</strong><div class="meta">${boundedExecution.stop_after_stage ? "Stopped after one stage" : "UNKNOWN"}</div></div>
             <div><strong>Artifact fingerprint</strong><div class="meta mono">${escapeHtml(boundedArtifact ? boundedArtifact.artifact_fingerprint : "NOT_AVAILABLE")}</div></div>
           </div>
+          ${providerEvidencePanel}
         </div>
       ` : `
         <div style="margin-top:12px">

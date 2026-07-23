@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "workflow_id": "historical_evidence_acquisition_gemini",
+  "workflow_version": "1",
+  "display_name": "Historical Evidence Acquisition (Gemini Grounded Search)",
+  "execution_mode": "LINEAR",
+  "entry_lifecycle_state": "RESEARCH_FOUNDATION_READY",
+  "terminal_lifecycle_state": "HISTORICAL_EVIDENCE_ACQUIRED",
+  "lifecycle_states": [
+    "RESEARCH_FOUNDATION_READY",
+    "HISTORICAL_EVIDENCE_ACQUIRED"
+  ],
+  "prompt_set": {
+    "status": "MISSING",
+    "version": null,
+    "bundle_available": false
+  },
+  "artifacts": [
+    {
+      "artifact_id": "research_foundation",
+      "display_name": "Research Foundation",
+      "relative_path": "research/research_foundation_v1/research_foundation.json",
+      "artifact_role": "INPUT",
+      "required": true,
+      "media_type": "application/json"
+    },
+    {
+      "artifact_id": "historical_mechanism_evidence",
+      "display_name": "Historical Mechanism Evidence",
+      "relative_path": "research/provider_evidence_v1/historical_mechanisms.json",
+      "artifact_role": "GENERATED",
+      "required": true,
+      "media_type": "application/json"
+    }
+  ],
+  "steps": [
+    {
+      "step_id": "acquire_historical_mechanism_evidence",
+      "order": 1,
+      "display_name": "Acquire Historical Mechanism Evidence",
+      "required_model": "gemini-2.5-pro",
+      "input_artifact_ids": [
+        "research_foundation"
+      ],
+      "optional_input_artifact_ids": [],
+      "output_artifact_ids": [
+        "historical_mechanism_evidence"
+      ],
+      "resulting_lifecycle_state": "HISTORICAL_EVIDENCE_ACQUIRED",
+      "constraints": [
+        {
+          "type": "EXPLICIT_PROVIDER_REQUIRED",
+          "provider": "google_gemini_grounded_search"
+        },
+        {
+          "type": "REQUEST_LIMIT",
+          "maximum": 1
+        },
+        {
+          "type": "SOURCE_ITEM_LIMIT",
+          "maximum": 10
+        },
+        {
+          "type": "STOP_AFTER_STAGE_REQUIRED"
+        }
+      ],
+      "prompt_source_ref": null
+    }
+  ]
+}

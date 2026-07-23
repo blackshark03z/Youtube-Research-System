@@ -39,6 +39,18 @@
           "definition_sha256": "D307EAE816E03A13A1568B5062538CBA6BD32994B5268398E6B0C8BCBC97C83E"
         }
       }
+    },
+    "historical_evidence_acquisition_gemini": {
+      "display_name": "Historical Evidence Acquisition (Gemini Grounded Search)",
+      "default_version": "1",
+      "legacy_unpinned_version": "1",
+      "versions": {
+        "1": {
+          "status": "ACTIVE",
+          "definition_path": "historical_evidence_acquisition_gemini/v1/workflow.json",
+          "definition_sha256": "F884C108A5B0072CBCDFB91B06A3D52B74DD878429F8606810A96DCBB2461BFC"
+        }
+      }
     }
   }
 }

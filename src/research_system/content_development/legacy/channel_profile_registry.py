@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from . import (
+    bounded_provider_evidence,
     bounded_research_foundation,
     channel_profile_lifecycle,
     channel_project_bootstrap,
@@ -227,6 +228,12 @@ def _profile_from_lifecycle(root: Path, lifecycle: dict[str, Any]) -> dict[str, 
             lifecycle["channel_id"],
         )
     )
+    bounded_provider_evidence_executions = (
+        bounded_provider_evidence.build_bounded_provider_evidence_summaries(
+            root,
+            lifecycle["channel_id"],
+        )
+    )
     return {
         "channel_id": lifecycle["channel_id"],
         "channel_slug": channel_slug,
@@ -283,6 +290,7 @@ def _profile_from_lifecycle(root: Path, lifecycle: dict[str, Any]) -> dict[str, 
         "project_bootstraps": project_bootstraps,
         "research_execution_plans": research_plans,
         "bounded_research_foundations": bounded_executions,
+        "bounded_provider_evidence": bounded_provider_evidence_executions,
         "generic_core": [
             "channel identity",
             "workspace",
