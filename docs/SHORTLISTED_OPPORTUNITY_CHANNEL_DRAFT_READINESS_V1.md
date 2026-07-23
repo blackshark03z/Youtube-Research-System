@@ -25,7 +25,7 @@ The route returns:
 - Channel Profile contract reference;
 - no write actions.
 
-No POST, PUT, PATCH, DELETE, approve, save, execute, create-channel, create-project, generate-topic, or bind-workflow route exists for this preview.
+This preview route remains GET-only. A separate owner-authorized lifecycle contract may consume its exact opportunity, review, source-fingerprint, and draft-fingerprint lineage through `POST /api/v2/channel-profiles`; the preview itself still performs no write.
 
 ## Eligibility
 
@@ -96,7 +96,7 @@ Allowed readiness states are:
 - `INCOMPLETE`
 - `READY_FOR_OWNER_REVIEW`
 
-`READY_FOR_OWNER_REVIEW` means the read-only draft is complete enough for the owner to review the proposed Channel Profile and decide whether a separate channel-creation slice should be approved. It does not mean approved, executable, ready to create, or auto-create.
+`READY_FOR_OWNER_REVIEW` means the read-only draft is complete enough for the owner to review. It does not mean approved, executable, or automatically creatable. The provisional lifecycle service requires a separate explicit owner decision and revalidates all lineage before creating an internal `DRAFT_UNBOUND` profile.
 
 ## Missing Fields And Owner Decisions
 
@@ -121,6 +121,8 @@ The preview uses the existing read-only Channel Profile registry view as the pro
 
 Workflow Profile selection remains a separately versioned contract. The preview does not silently choose the latest workflow, a default workflow, Mist of Ages, a production style, or a YouTube Auto style version.
 
+The write boundary is documented in `PROVISIONAL_CHANNEL_PROFILE_LIFECYCLE_V1.md`. It creates internal identity without changing this read-only draft contract and binds YouTube identity only through a later separate operation.
+
 ## Read-Only Guarantees
 
 Repeated GET requests do not:
@@ -139,4 +141,4 @@ Repeated GET requests do not:
 
 ## Explicit Non-Goals
 
-This milestone does not implement channel creation, profile persistence, project creation, workflow binding, execution approval, ranking, scoring, auto-selection, provider refresh, YouTube refresh, Production Package changes, compatibility matrix changes, or second-niche selection.
+This preview milestone does not itself implement profile persistence, project creation, workflow binding, execution approval, ranking, scoring, auto-selection, provider refresh, YouTube refresh, Production Package changes, compatibility matrix changes, or second-niche selection. Provisional persistence is owned by the separate lifecycle V1 contract.

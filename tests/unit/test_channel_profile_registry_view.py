@@ -139,14 +139,18 @@ def test_mist_specific_policy_is_not_generic_core(tmp_path: Path) -> None:
     assert profile["discovery_policy_summary"]["metadata_class"] == "CHANNEL_POLICY"
 
 
-def test_channel_profiles_ui_contract_is_read_only() -> None:
+def test_channel_profiles_ui_separates_provisional_creation_and_binding() -> None:
     assert "channel-profiles" in ui_server.HTML_PAGE
     assert "Channel Registry Source" in ui_server.HTML_PAGE
     assert "Generic Core vs Channel Policy" in ui_server.HTML_PAGE
-    assert "Add Channel" not in ui_server.HTML_PAGE
+    assert "Create Provisional Channel Profile" in ui_server.HTML_PAGE
+    assert "Bind YouTube Identity" in ui_server.HTML_PAGE
+    assert "APPROVE_PROVISIONAL_CHANNEL_LIFECYCLE" in ui_server.HTML_PAGE
+    assert "Evidence hints only" in ui_server.HTML_PAGE
+    assert "oauth_token" not in ui_server.HTML_PAGE
 
 
-def test_post_to_channel_profiles_is_not_supported(tmp_path: Path) -> None:
+def test_post_to_channel_profiles_rejects_incomplete_commands(tmp_path: Path) -> None:
     root = _runtime_with_mist(tmp_path)
 
     with pytest.raises(ui_server.V2Error) as excinfo:
@@ -157,4 +161,4 @@ def test_post_to_channel_profiles_is_not_supported(tmp_path: Path) -> None:
             context=ui_server.build_app_context(root=root),
         )
 
-    assert excinfo.value.code == "INVALID_REQUEST"
+    assert excinfo.value.code == "INVALID_PROFILE_COMMAND"

@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_registry, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger
+from . import channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1193,6 +1193,27 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                 channel_id=channel_id,
             )
 
+        if method == "POST" and parts == ["api", "v2", "channel-profiles"]:
+            try:
+                return 201, channel_profile_lifecycle.create_provisional_channel_profile(root, payload)
+            except channel_profile_lifecycle.ChannelProfileLifecycleError as exc:
+                raise _v2_error(exc.code, exc.message, exc.status) from exc
+
+        if (
+            method == "POST"
+            and len(parts) == 5
+            and parts[0:3] == ["api", "v2", "channel-profiles"]
+            and parts[4] == "youtube-identity"
+        ):
+            try:
+                return 200, channel_profile_lifecycle.bind_youtube_identity(
+                    root,
+                    urllib.parse.unquote(parts[3]),
+                    payload,
+                )
+            except channel_profile_lifecycle.ChannelProfileLifecycleError as exc:
+                raise _v2_error(exc.code, exc.message, exc.status) from exc
+
         if method == "GET" and parts[0:3] == ["api", "v2", "niche-opportunities"]:
             if len(parts) == 4 and parts[3] == "comparison":
                 return 200, niche_opportunity_registry.build_opportunity_evidence_comparison_view(
@@ -1894,6 +1915,8 @@ const state = {
   opportunityChannelDraftRequestId: 0,
   opportunityReviewAction: { busy: false, safeReadKey: null, requestId: 0 },
   opportunityChannelDraftAction: { busy: false, safeReadKey: null, requestId: 0 },
+  profileLifecycleAction: { busy: false, kind: null, key: null, requestId: 0 },
+  profileLifecycleFeedback: { kind: "", key: null, text: "" },
   bundleAction: { busy: false, channelSlug: null, projectSlug: null, stepId: null, requestId: 0 },
   parseOutputAction: { busy: false, channelSlug: null, projectSlug: null, workflowId: null, workflowVersion: null, stepId: null, bundleSha256: null, outputText: "", requestId: 0 },
   saveCandidateAction: { busy: false, channelSlug: null, projectSlug: null, workflowId: null, workflowVersion: null, stepId: null, bundleSha256: null, rawOutputSha256: null, expectedStateRevision: null, requestId: 0 },
@@ -4515,6 +4538,22 @@ function renderWorkflowProfilesWorkspace() {
   const channelProfiles = Array.isArray(channelPayload.profiles) ? channelPayload.profiles : [];
   const channelCards = channelProfiles.length ? channelProfiles.map((profile) => {
     const binding = profile.workflow_binding || {};
+    const lifecycleState = profile.lifecycle_state || (profile.youtube_channel_id ? "BOUND" : "UNKNOWN");
+    const externalIdentity = profile.external_youtube_identity || {};
+    const bindBusy = state.profileLifecycleAction.busy && state.profileLifecycleAction.kind === "bind" && state.profileLifecycleAction.key === profile.channel_id;
+    const bindForm = lifecycleState === "DRAFT_UNBOUND" ? `
+      <details style="margin-top:12px">
+        <summary>Bind YouTube Identity</summary>
+        <div class="mini-grid" style="margin-top:12px">
+          <label><strong>YouTube channel ID</strong><input data-bind-youtube-id="${escapeHtml(profile.channel_id || "")}" maxlength="256" autocomplete="off"></label>
+          <label><strong>YouTube handle</strong><input data-bind-youtube-handle="${escapeHtml(profile.channel_id || "")}" maxlength="256" autocomplete="off"></label>
+        </div>
+        <label class="row" style="margin-top:12px"><input data-bind-youtube-confirm="${escapeHtml(profile.channel_id || "")}" type="checkbox" style="width:auto"><span>Confirm owner-authorized identity binding</span></label>
+        <div class="row" style="margin-top:12px">
+          <button class="primary" data-bind-youtube-identity="${escapeHtml(profile.channel_id || "")}"${bindBusy ? " disabled" : ""}>${escapeHtml(bindBusy ? "Binding Identity" : "Bind YouTube Identity")}</button>
+        </div>
+      </details>
+    ` : "";
     const fields = [
       ["Audience / Market", profile.audience_market],
       ["Content Format", profile.content_format],
@@ -4545,11 +4584,11 @@ function renderWorkflowProfilesWorkspace() {
             <h3 style="margin:0">${escapeHtml(profile.display_name || profile.channel_id || "Channel Profile")}</h3>
             <div class="meta">First registered channel profile when shown for Mist of Ages; not the only channel type supported by the architecture.</div>
           </div>
-          <div>${pill(profile.profile_status || "UNKNOWN")}</div>
+          <div>${pill(lifecycleState)}</div>
         </div>
         <div class="mini-grid" style="margin-top:12px">
           <div class="card"><strong>Channel ID</strong><div class="meta mono">${escapeHtml(profile.channel_id || "NOT_AVAILABLE")}</div></div>
-          <div class="card"><strong>YouTube Channel ID</strong><div class="meta mono">${escapeHtml(profile.youtube_channel_id || "NOT_AVAILABLE")}</div></div>
+          <div class="card"><strong>YouTube identity</strong><div class="meta mono">${escapeHtml(profile.youtube_channel_id || "Not bound")}</div></div>
           <div class="card"><strong>Active projects</strong><div class="meta">${escapeHtml(String(profile.active_project_count ?? 0))}</div></div>
           <div class="card"><strong>Learnings</strong><div>${pill(profile.channel_learnings ? profile.channel_learnings.status : "NOT_CONFIGURED")}</div></div>
         </div>
@@ -4559,8 +4598,10 @@ function renderWorkflowProfilesWorkspace() {
             <div class="check"><strong>Workspace Path</strong><div class="meta mono">${escapeHtml(profile.workspace_path || "NOT_AVAILABLE")}</div></div>
             <div class="check"><strong>Channel Metadata</strong><div class="meta mono">${escapeHtml(profile.metadata_source ? profile.metadata_source.channel_json : "NOT_AVAILABLE")}</div></div>
             <div class="check"><strong>Channel Profile Source</strong><div class="meta mono">${escapeHtml(profile.metadata_source ? profile.metadata_source.channel_profile : "NOT_AVAILABLE")}</div></div>
-            <div class="check"><strong>Bound Workflow</strong><div class="meta mono">${escapeHtml(binding.workflow_profile_id || "NOT_CONFIGURED")} / v${escapeHtml(binding.workflow_version || "NOT_CONFIGURED")}</div></div>
+            <div class="check"><strong>Workflow</strong><div class="meta mono">${escapeHtml(profile.workflow_status === "DEFERRED" ? "Deferred" : `${binding.workflow_profile_id || "NOT_CONFIGURED"} / v${binding.workflow_version || "NOT_CONFIGURED"}`)}</div></div>
             <div class="check"><strong>Workflow Digest</strong><div class="meta mono">${escapeHtml(binding.workflow_definition_sha256 || "NOT_CONFIGURED")}</div></div>
+            <div class="check"><strong>Production style</strong><div class="meta">${escapeHtml(profile.production_style && profile.production_style.status === "DEFERRED" ? "Deferred / Not applicable" : "Not configured")}</div></div>
+            <div class="check"><strong>OAuth reference</strong><div class="meta">${escapeHtml(externalIdentity.oauth_reference_present ? "Configured" : "Absent")}</div></div>
             <div class="check"><strong>Channel Learnings Path</strong><div class="meta mono">${escapeHtml(profile.channel_learnings ? profile.channel_learnings.path : "NOT_AVAILABLE")}</div></div>
             <div class="check"><strong>Write Actions</strong><div class="meta">${escapeHtml((channelPayload.write_actions || []).length ? channelPayload.write_actions.join(", ") : "NONE")}</div></div>
           </div>
@@ -4584,6 +4625,7 @@ function renderWorkflowProfilesWorkspace() {
             <div class="card"><strong>Mist Channel Policy</strong><div class="meta">${escapeHtml((profile.channel_policy || []).join("; ") || "NOT_CONFIGURED")}</div></div>
           </div>
         </details>
+        ${bindForm}
       </section>
     `;
   }).join("") : `
@@ -4831,6 +4873,28 @@ function renderWorkflowProfilesWorkspace() {
       : (currentReviewState !== "SHORTLISTED"
         ? `Draft unavailable: ${currentReviewState} is not SHORTLISTED.`
         : "Open the preview to inspect draft readiness from local evidence.");
+    const provisionalCreateReady = channelDraft && draftReadiness.overall_state === "READY_FOR_OWNER_REVIEW";
+    const provisionalCreateBusy = state.profileLifecycleAction.busy && state.profileLifecycleAction.kind === "create" && state.profileLifecycleAction.key === record.safe_read_key;
+    const provisionalCreateForm = provisionalCreateReady ? `
+      <details open style="margin-top:12px">
+        <summary>Create Provisional Channel Profile</summary>
+        <div class="mini-grid" style="margin-top:12px">
+          <label><strong>Channel slug</strong><input data-provisional-slug="${escapeHtml(record.safe_read_key || "")}" maxlength="128" autocomplete="off"></label>
+          <label><strong>Channel ID</strong><input data-provisional-channel-id="${escapeHtml(record.safe_read_key || "")}" readonly></label>
+          <label><strong>Display name</strong><input data-provisional-display-name="${escapeHtml(record.safe_read_key || "")}" maxlength="120" autocomplete="off"></label>
+        </div>
+        <div class="mini-grid" style="margin-top:12px">
+          <div class="check"><strong>YouTube identity</strong><div class="meta">Not bound</div></div>
+          <div class="check"><strong>Workflow</strong><div class="meta">Deferred</div></div>
+          <div class="check"><strong>Production style</strong><div class="meta">Deferred / Not applicable</div></div>
+          <div class="check"><strong>Language / geography</strong><div class="meta">Evidence hints only</div></div>
+        </div>
+        <label class="row" style="margin-top:12px"><input data-provisional-confirm="${escapeHtml(record.safe_read_key || "")}" type="checkbox" style="width:auto"><span>Approve this internal provisional profile</span></label>
+        <div class="row" style="margin-top:12px">
+          <button class="primary" data-create-provisional-profile="${escapeHtml(record.safe_read_key || "")}"${provisionalCreateBusy ? " disabled" : ""}>${escapeHtml(provisionalCreateBusy ? "Creating Profile" : "Create Provisional Channel Profile")}</button>
+        </div>
+      </details>
+    ` : "";
     const draftBody = channelDraft ? `
       <div class="mini-grid" style="margin-top:12px">
         <div class="card"><strong>Readiness</strong><div>${pill(draftReadiness.overall_state || channelDraft.draft_status || "UNKNOWN")}</div></div>
@@ -4858,6 +4922,7 @@ function renderWorkflowProfilesWorkspace() {
         <thead><tr><th>Field</th><th>Value</th><th>Provenance</th><th>Evidence State</th><th>Source</th></tr></thead>
         <tbody>${draftFieldRows}</tbody>
       </table>
+      ${provisionalCreateForm}
     ` : `
       ${channelDraftError ? `<div class="notice" style="margin-top:12px"><strong>Draft preview unavailable</strong><span class="meta">${escapeHtml(channelDraftError)}</span></div>` : ""}
       <div class="notice" style="margin-top:12px"><strong>Draft unavailable</strong><span class="meta">${escapeHtml(draftUnavailableReason)}</span></div>
@@ -4916,7 +4981,7 @@ function renderWorkflowProfilesWorkspace() {
       <div class="workspace-block-header">
         <div>
           <h3 style="margin:0">Profiles / Opportunities</h3>
-          <div class="meta">Read-only registry views. They cannot add, edit, save, delete, activate, migrate, scan, refresh from YouTube, create, approve, reject, export, or start production.</div>
+          <div class="meta">Read-only registry views remain stable, with explicit owner-authorized provisional creation and separate YouTube identity binding.</div>
         </div>
         <div>${pill(channelPayload.status || payload.status || opportunityPayload.status || "UNKNOWN")}</div>
       </div>
@@ -4924,6 +4989,7 @@ function renderWorkflowProfilesWorkspace() {
       <div class="check" style="margin-top:12px"><strong>Registry Source</strong><div class="meta mono">${escapeHtml(payload.registry_location || "NOT_AVAILABLE")}</div></div>
       <div class="check" style="margin-top:12px"><strong>Opportunity Evidence Source</strong><div class="meta mono">${escapeHtml(opportunityPayload.registry_location || "NOT_AVAILABLE")}</div></div>
       <div class="check" style="margin-top:12px"><strong>Opportunity Write Actions</strong><div class="meta">${escapeHtml((opportunityPayload.write_actions || []).length ? opportunityPayload.write_actions.join(", ") : "NONE")}</div></div>
+      ${state.profileLifecycleFeedback.text ? `<div class="${state.profileLifecycleFeedback.kind === "success" ? "success" : "notice"}" style="margin-top:12px"><strong>${escapeHtml(state.profileLifecycleFeedback.kind === "success" ? "Profile lifecycle updated" : "Profile lifecycle action failed")}</strong><span class="meta">${escapeHtml(state.profileLifecycleFeedback.text)}</span></div>` : ""}
       ${reviewErrorHtml}
       ${channelDraftErrorHtml}
     </section>
@@ -6349,6 +6415,96 @@ async function loadChannelProfiles() {
   }
 }
 
+function profileLifecycleInput(attribute, key) {
+  return Array.from(document.querySelectorAll(`[${attribute}]`)).find((element) => element.getAttribute(attribute) === key) || null;
+}
+
+async function createProvisionalProfileAction(safeReadKey) {
+  const draft = state.opportunityChannelDrafts[safeReadKey];
+  const slugInput = profileLifecycleInput("data-provisional-slug", safeReadKey);
+  const displayNameInput = profileLifecycleInput("data-provisional-display-name", safeReadKey);
+  const confirmation = profileLifecycleInput("data-provisional-confirm", safeReadKey);
+  const slug = slugInput ? slugInput.value.trim() : "";
+  const displayName = displayNameInput ? displayNameInput.value.trim() : "";
+  if (!draft || !slug || !displayName || !confirmation || !confirmation.checked) {
+    state.profileLifecycleFeedback = { kind: "error", key: safeReadKey, text: "Channel slug, display name, and explicit owner approval are required." };
+    render();
+    return;
+  }
+  const source = draft.source_opportunity || {};
+  const review = draft.review_lineage || {};
+  const requestId = ++state.profileLifecycleAction.requestId;
+  state.profileLifecycleAction = { busy: true, kind: "create", key: safeReadKey, requestId };
+  state.profileLifecycleFeedback = { kind: "", key: safeReadKey, text: "" };
+  render();
+  try {
+    const created = await v2Api("channel-profiles", {
+      method: "POST",
+      body: JSON.stringify({
+        channel_id: slug,
+        channel_slug: slug,
+        display_name: displayName,
+        opportunity_id: source.opportunity_id,
+        source_fingerprint: source.source_fingerprint,
+        review_event_id: review.latest_event_id,
+        draft_fingerprint: draft.draft_fingerprint,
+        owner_approval_decision: "APPROVE_PROVISIONAL_CHANNEL_LIFECYCLE"
+      })
+    });
+    if (requestId !== state.profileLifecycleAction.requestId) return;
+    state.profileLifecycleFeedback = { kind: "success", key: created.channel_id, text: `${created.display_name} is ${created.lifecycle_state}.` };
+    await loadChannelProfiles();
+  } catch (error) {
+    if (requestId !== state.profileLifecycleAction.requestId) return;
+    state.profileLifecycleFeedback = { kind: "error", key: safeReadKey, text: describeError(error, "Could not create the provisional profile.") };
+  } finally {
+    if (requestId === state.profileLifecycleAction.requestId) {
+      state.profileLifecycleAction = { busy: false, kind: null, key: null, requestId };
+      render();
+    }
+  }
+}
+
+async function bindYouTubeIdentityAction(channelId) {
+  const idInput = profileLifecycleInput("data-bind-youtube-id", channelId);
+  const handleInput = profileLifecycleInput("data-bind-youtube-handle", channelId);
+  const confirmation = profileLifecycleInput("data-bind-youtube-confirm", channelId);
+  const youtubeChannelId = idInput ? idInput.value.trim() : "";
+  const youtubeHandle = handleInput ? handleInput.value.trim() : "";
+  if (!youtubeChannelId || !youtubeHandle || !confirmation || !confirmation.checked) {
+    state.profileLifecycleFeedback = { kind: "error", key: channelId, text: "YouTube channel ID, handle, and explicit owner confirmation are required." };
+    render();
+    return;
+  }
+  const requestId = ++state.profileLifecycleAction.requestId;
+  state.profileLifecycleAction = { busy: true, kind: "bind", key: channelId, requestId };
+  state.profileLifecycleFeedback = { kind: "", key: channelId, text: "" };
+  render();
+  try {
+    const bound = await v2Api(`channel-profiles/${encodeURIComponent(channelId)}/youtube-identity`, {
+      method: "POST",
+      body: JSON.stringify({
+        expected_lifecycle_state: "DRAFT_UNBOUND",
+        youtube_channel_id: youtubeChannelId,
+        youtube_handle: youtubeHandle,
+        owner_approval_decision: "APPROVE_YOUTUBE_IDENTITY_BINDING",
+        bind_decision_reference: `profiles-ui:${channelId}`
+      })
+    });
+    if (requestId !== state.profileLifecycleAction.requestId) return;
+    state.profileLifecycleFeedback = { kind: "success", key: channelId, text: `${bound.display_name} is now bound.` };
+    await loadChannelProfiles();
+  } catch (error) {
+    if (requestId !== state.profileLifecycleAction.requestId) return;
+    state.profileLifecycleFeedback = { kind: "error", key: channelId, text: describeError(error, "Could not bind the YouTube identity.") };
+  } finally {
+    if (requestId === state.profileLifecycleAction.requestId) {
+      state.profileLifecycleAction = { busy: false, kind: null, key: null, requestId };
+      render();
+    }
+  }
+}
+
 async function loadChannels() {
   state.isLoadingChannels = true;
   state.errorMessage = "";
@@ -6444,9 +6600,26 @@ document.getElementById("profilesWorkspace").addEventListener("click", (event) =
   const channelDraftButton = event.target.closest("[data-view-channel-draft]");
   if (channelDraftButton) {
     loadOpportunityChannelDraft(channelDraftButton.getAttribute("data-view-channel-draft") || "");
+    return;
+  }
+  const createProfileButton = event.target.closest("[data-create-provisional-profile]");
+  if (createProfileButton) {
+    createProvisionalProfileAction(createProfileButton.getAttribute("data-create-provisional-profile") || "");
+    return;
+  }
+  const bindIdentityButton = event.target.closest("[data-bind-youtube-identity]");
+  if (bindIdentityButton) {
+    bindYouTubeIdentityAction(bindIdentityButton.getAttribute("data-bind-youtube-identity") || "");
   }
 });
 document.getElementById("profilesWorkspace").addEventListener("input", (event) => {
+  const provisionalSlug = event.target.closest("[data-provisional-slug]");
+  if (provisionalSlug) {
+    const key = provisionalSlug.getAttribute("data-provisional-slug") || "";
+    const channelId = profileLifecycleInput("data-provisional-channel-id", key);
+    if (channelId) channelId.value = provisionalSlug.value.trim();
+    return;
+  }
   const reviewer = event.target.closest("[data-review-reviewer]");
   if (reviewer) {
     const key = reviewer.getAttribute("data-review-reviewer") || "";
