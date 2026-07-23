@@ -9,6 +9,7 @@ from . import (
     channel_projects,
     channel_workspace,
     channel_workflow,
+    research_execution_plan,
 )
 
 
@@ -102,6 +103,10 @@ def _profile_from_channel(root: Path, channel: dict[str, Any]) -> dict[str, Any]
     paths = channel_workspace.canonical_channel_paths(root, channel_slug)
     workflow_binding, workflow_diagnostic = _workflow_binding_for_channel(root, channel_slug)
     project_bootstraps = channel_project_bootstrap.list_project_bootstraps(root, channel_slug)
+    research_plans = research_execution_plan.build_research_plan_summaries(
+        root,
+        channel_slug,
+    )
     project_count = len(channel_projects.list_channel_projects(root, channel_slug)) + len(project_bootstraps)
     policy = _policy_for_channel(channel_slug)
     diagnostics = []
@@ -156,6 +161,7 @@ def _profile_from_channel(root: Path, channel: dict[str, Any]) -> dict[str, Any]
         },
         "active_project_count": project_count,
         "project_bootstraps": project_bootstraps,
+        "research_execution_plans": research_plans,
         "generic_core": [
             "channel identity",
             "workspace",
@@ -210,6 +216,10 @@ def _profile_from_lifecycle(root: Path, lifecycle: dict[str, Any]) -> dict[str, 
     if paths.projects_dir.exists():
         project_count = sum(1 for entry in paths.projects_dir.iterdir() if entry.is_dir() and not entry.name.startswith("."))
     project_bootstraps = channel_project_bootstrap.list_project_bootstraps(root, lifecycle["channel_id"])
+    research_plans = research_execution_plan.build_research_plan_summaries(
+        root,
+        lifecycle["channel_id"],
+    )
     return {
         "channel_id": lifecycle["channel_id"],
         "channel_slug": channel_slug,
@@ -264,6 +274,7 @@ def _profile_from_lifecycle(root: Path, lifecycle: dict[str, Any]) -> dict[str, 
         },
         "active_project_count": project_count,
         "project_bootstraps": project_bootstraps,
+        "research_execution_plans": research_plans,
         "generic_core": [
             "channel identity",
             "workspace",

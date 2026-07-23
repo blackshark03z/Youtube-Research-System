@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger
+from . import channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger, research_execution_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1203,6 +1203,48 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                     payload,
                 )
             except channel_project_bootstrap.ChannelProjectBootstrapError as exc:
+                raise _v2_error(exc.code, exc.message, exc.status) from exc
+
+        if (
+            method in {"GET", "POST"}
+            and len(parts) == 7
+            and parts[0:3] == ["api", "v2", "channel-profiles"]
+            and parts[4] == "projects"
+            and parts[6] == "research-plan"
+        ):
+            channel_id = urllib.parse.unquote(parts[3])
+            project_id = urllib.parse.unquote(parts[5])
+            try:
+                if method == "POST":
+                    return 201, research_execution_plan.create_research_execution_plan(
+                        root,
+                        channel_id,
+                        project_id,
+                        payload,
+                    )
+                plan = research_execution_plan.get_research_execution_plan(
+                    root,
+                    channel_id,
+                    project_id,
+                )
+                summaries = research_execution_plan.build_research_plan_summaries(
+                    root,
+                    channel_id,
+                )
+                summary = next(
+                    item
+                    for item in summaries
+                    if item["project_id"] == project_id
+                )
+                return 200, {
+                    "channel_id": channel_id,
+                    "project_id": project_id,
+                    "bootstrap_manifest_sha256": summary[
+                        "bootstrap_manifest_sha256"
+                    ],
+                    "plan": plan,
+                }
+            except research_execution_plan.ResearchExecutionPlanError as exc:
                 raise _v2_error(exc.code, exc.message, exc.status) from exc
 
         if method == "GET" and parts[0:3] == ["api", "v2", "channel-profiles"]:
@@ -4564,11 +4606,47 @@ function renderWorkflowProfilesWorkspace() {
     const bindBusy = state.profileLifecycleAction.busy && state.profileLifecycleAction.kind === "bind" && state.profileLifecycleAction.key === profile.channel_id;
     const bootstrapBusy = state.profileLifecycleAction.busy && state.profileLifecycleAction.kind === "bootstrap" && state.profileLifecycleAction.key === profile.channel_id;
     const projectBootstraps = Array.isArray(profile.project_bootstraps) ? profile.project_bootstraps : [];
+    const researchPlans = Array.isArray(profile.research_execution_plans) ? profile.research_execution_plans : [];
     const bootstrapRows = projectBootstraps.map((project) => {
       const lineage = project.channel_profile_lineage || {};
       const youtubeState = project.external_youtube_identity || {};
       const workflowState = project.workflow || {};
       const researchState = project.research || {};
+      const planKey = `${profile.channel_id || ""}:${project.project_id || ""}`;
+      const planSummary = researchPlans.find((item) => item.project_id === project.project_id) || {};
+      const plan = planSummary.plan || null;
+      const planBusy = state.profileLifecycleAction.busy && state.profileLifecycleAction.kind === "research-plan" && state.profileLifecycleAction.key === planKey;
+      const planWorkflow = plan && plan.workflow ? plan.workflow : {};
+      const planResearch = plan && plan.research ? plan.research : {};
+      const planAuthorization = plan && plan.execution_authorization ? plan.execution_authorization : {};
+      const blockers = plan && plan.readiness && Array.isArray(plan.readiness.blockers) ? plan.readiness.blockers : [];
+      const planPanel = plan ? `
+        <div style="margin-top:12px">
+          <div class="workspace-block-header">
+            <div>
+              <strong>Research Execution Plan</strong>
+              <div class="meta">Plan created. Execution not authorized.</div>
+            </div>
+            <div>${pill(plan.plan_state || "UNKNOWN")}</div>
+          </div>
+          <div class="mini-grid" style="margin-top:8px">
+            <div><strong>Execution authorization</strong><div class="meta">${escapeHtml(planAuthorization.status || "NOT_AUTHORIZED")}</div></div>
+            <div><strong>Research state</strong><div class="meta">${escapeHtml(planResearch.status === "NOT_STARTED" ? "Still NOT_STARTED" : planResearch.status || "UNKNOWN")}</div></div>
+            <div><strong>Workflow</strong><div class="meta">${escapeHtml(planWorkflow.status || "NOT_BOUND")}</div></div>
+            <div><strong>Readiness</strong><div class="meta">${escapeHtml(plan.readiness ? plan.readiness.status : "NOT_READY")}</div></div>
+          </div>
+          ${blockers.length ? `<div class="notice" style="margin-top:8px"><strong>Missing readiness requirements</strong><span class="meta">${escapeHtml(blockers.map((item) => item.code || "UNKNOWN").join(", "))}</span></div>` : ""}
+        </div>
+      ` : `
+        <details style="margin-top:12px">
+          <summary>Create Research Execution Plan</summary>
+          <label style="margin-top:12px"><strong>Research objective</strong><textarea data-research-plan-objective="${escapeHtml(planKey)}" maxlength="2000" placeholder="Optional approved research objective"></textarea></label>
+          <div class="row" style="margin-top:12px">
+            <button class="primary" data-create-research-plan="${escapeHtml(project.project_id || "")}" data-research-plan-channel="${escapeHtml(profile.channel_id || "")}" data-research-plan-sha="${escapeHtml(planSummary.bootstrap_manifest_sha256 || "")}"${planBusy || !planSummary.bootstrap_manifest_sha256 ? " disabled" : ""}>${escapeHtml(planBusy ? "Creating Plan" : "Create Research Execution Plan")}</button>
+          </div>
+          <div class="meta" style="margin-top:8px">Planning only. Execution remains not authorized and research remains NOT_STARTED.</div>
+        </details>
+      `;
       return `
         <div class="check">
           <div class="workspace-block-header">
@@ -4584,6 +4662,7 @@ function renderWorkflowProfilesWorkspace() {
             <div><strong>Workflow</strong><div class="meta">${escapeHtml(`${workflowState.status || "UNKNOWN"} / profile ${workflowState.channel_profile_state || "UNKNOWN"}`)}</div></div>
             <div><strong>Research</strong><div class="meta">${escapeHtml(researchState.status === "NOT_STARTED" ? "Not started" : researchState.status || "UNKNOWN")}</div></div>
           </div>
+          ${planPanel}
         </div>
       `;
     }).join("");
@@ -5047,7 +5126,7 @@ function renderWorkflowProfilesWorkspace() {
       <div class="check" style="margin-top:12px"><strong>Registry Source</strong><div class="meta mono">${escapeHtml(payload.registry_location || "NOT_AVAILABLE")}</div></div>
       <div class="check" style="margin-top:12px"><strong>Opportunity Evidence Source</strong><div class="meta mono">${escapeHtml(opportunityPayload.registry_location || "NOT_AVAILABLE")}</div></div>
       <div class="check" style="margin-top:12px"><strong>Opportunity Write Actions</strong><div class="meta">${escapeHtml((opportunityPayload.write_actions || []).length ? opportunityPayload.write_actions.join(", ") : "NONE")}</div></div>
-      ${state.profileLifecycleFeedback.text ? `<div class="${state.profileLifecycleFeedback.kind === "success" ? "success" : "notice"}" style="margin-top:12px"><strong>${escapeHtml(state.profileLifecycleFeedback.kind === "success" ? "Profile lifecycle updated" : "Profile lifecycle action failed")}</strong><span class="meta">${escapeHtml(state.profileLifecycleFeedback.text)}</span></div>` : ""}
+      ${state.profileLifecycleFeedback.text ? `<div class="${state.profileLifecycleFeedback.kind === "success" ? "success" : "notice"}" style="margin-top:12px"><strong>${escapeHtml(state.profileLifecycleFeedback.kind === "success" ? "Profiles action completed" : "Profiles action failed")}</strong><span class="meta">${escapeHtml(state.profileLifecycleFeedback.text)}</span></div>` : ""}
       ${reviewErrorHtml}
       ${channelDraftErrorHtml}
     </section>
@@ -6603,6 +6682,53 @@ async function createProjectBootstrapAction(channelId) {
   }
 }
 
+async function createResearchExecutionPlanAction(button) {
+  const channelId = button.getAttribute("data-research-plan-channel") || "";
+  const projectId = button.getAttribute("data-create-research-plan") || "";
+  const expectedBootstrapSha256 = button.getAttribute("data-research-plan-sha") || "";
+  const planKey = `${channelId}:${projectId}`;
+  const objectiveInput = profileLifecycleInput("data-research-plan-objective", planKey);
+  const researchObjective = objectiveInput ? objectiveInput.value.trim() : "";
+  if (!channelId || !projectId || !expectedBootstrapSha256) {
+    state.profileLifecycleFeedback = { kind: "error", key: planKey, text: "Project planning lineage is unavailable. Refresh Profiles and try again." };
+    render();
+    return;
+  }
+  const requestId = ++state.profileLifecycleAction.requestId;
+  state.profileLifecycleAction = { busy: true, kind: "research-plan", key: planKey, requestId };
+  state.profileLifecycleFeedback = { kind: "", key: planKey, text: "" };
+  render();
+  try {
+    const plan = await v2Api(`channel-profiles/${encodeURIComponent(channelId)}/projects/${encodeURIComponent(projectId)}/research-plan`, {
+      method: "POST",
+      body: JSON.stringify({
+        planning_request: {
+          decision: "CREATE_RESEARCH_EXECUTION_PLAN",
+          requested_by: "Profiles UI owner/operator",
+          request_reference: `profiles-ui:${channelId}:${projectId}`
+        },
+        research_objective: researchObjective || null,
+        expected_bootstrap_sha256: expectedBootstrapSha256
+      })
+    });
+    if (requestId !== state.profileLifecycleAction.requestId) return;
+    state.profileLifecycleFeedback = {
+      kind: "success",
+      key: planKey,
+      text: `${plan.display_title} plan created. Execution not authorized; research still NOT_STARTED.`
+    };
+    await loadChannelProfiles();
+  } catch (error) {
+    if (requestId !== state.profileLifecycleAction.requestId) return;
+    state.profileLifecycleFeedback = { kind: "error", key: planKey, text: describeError(error, "Could not create the Research Execution Plan.") };
+  } finally {
+    if (requestId === state.profileLifecycleAction.requestId) {
+      state.profileLifecycleAction = { busy: false, kind: null, key: null, requestId };
+      render();
+    }
+  }
+}
+
 async function loadChannels() {
   state.isLoadingChannels = true;
   state.errorMessage = "";
@@ -6713,6 +6839,11 @@ document.getElementById("profilesWorkspace").addEventListener("click", (event) =
   const bootstrapButton = event.target.closest("[data-create-project-bootstrap]");
   if (bootstrapButton) {
     createProjectBootstrapAction(bootstrapButton.getAttribute("data-create-project-bootstrap") || "");
+    return;
+  }
+  const researchPlanButton = event.target.closest("[data-create-research-plan]");
+  if (researchPlanButton) {
+    createResearchExecutionPlanAction(researchPlanButton);
   }
 });
 document.getElementById("profilesWorkspace").addEventListener("input", (event) => {
