@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "workflow_id": "research_foundation_zero_provider",
+  "workflow_version": "1",
+  "display_name": "Research Foundation (Zero Provider)",
+  "execution_mode": "LINEAR",
+  "entry_lifecycle_state": "PLAN_CREATED",
+  "terminal_lifecycle_state": "RESEARCH_FOUNDATION_READY",
+  "lifecycle_states": [
+    "PLAN_CREATED",
+    "RESEARCH_FOUNDATION_READY"
+  ],
+  "prompt_set": {
+    "status": "MISSING",
+    "version": null,
+    "bundle_available": false
+  },
+  "artifacts": [
+    {
+      "artifact_id": "approved_research_execution_plan",
+      "display_name": "Approved Research Execution Plan",
+      "relative_path": "research_execution_plan.json",
+      "artifact_role": "INPUT",
+      "required": true,
+      "media_type": "application/json"
+    },
+    {
+      "artifact_id": "persisted_opportunity_evidence",
+      "display_name": "Persisted Opportunity Evidence",
+      "relative_path": "lineage/persisted_opportunity_evidence.json",
+      "artifact_role": "INPUT",
+      "required": true,
+      "media_type": "application/json"
+    },
+    {
+      "artifact_id": "persisted_review_lineage",
+      "display_name": "Persisted Review Lineage",
+      "relative_path": "lineage/persisted_review_lineage.json",
+      "artifact_role": "INPUT",
+      "required": true,
+      "media_type": "application/json"
+    },
+    {
+      "artifact_id": "research_foundation",
+      "display_name": "Research Foundation",
+      "relative_path": "research/research_foundation_v1/research_foundation.json",
+      "artifact_role": "GENERATED",
+      "required": true,
+      "media_type": "application/json"
+    }
+  ],
+  "steps": [
+    {
+      "step_id": "build_research_foundation",
+      "order": 1,
+      "display_name": "Build Research Foundation",
+      "required_model": "NONE",
+      "input_artifact_ids": [
+        "approved_research_execution_plan",
+        "persisted_opportunity_evidence",
+        "persisted_review_lineage"
+      ],
+      "optional_input_artifact_ids": [],
+      "output_artifact_ids": [
+        "research_foundation"
+      ],
+      "resulting_lifecycle_state": "RESEARCH_FOUNDATION_READY",
+      "constraints": [
+        {
+          "type": "ZERO_PROVIDER_BUDGET_REQUIRED"
+        },
+        {
+          "type": "STOP_AFTER_STAGE_REQUIRED"
+        },
+        {
+          "type": "PERSISTED_LINEAGE_ONLY"
+        }
+      ],
+      "prompt_source_ref": null
+    }
+  ]
+}

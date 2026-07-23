@@ -18,24 +18,54 @@ def _checksum(path: Path) -> str:
 def ensure_workflow_assets(workspace_root: Path | str) -> list[str]:
     root = Path(workspace_root).resolve()
     installed: list[str] = []
-    for source in sorted(ASSET_ROOT.rglob("*")):
-        if not source.is_file():
-            continue
+    sources = sorted(
+        source
+        for source in ASSET_ROOT.rglob("*")
+        if source.is_file() and source.name != "registry.json"
+    )
+    for source in sources:
         relative = source.relative_to(ASSET_ROOT)
         target = root / "workflows" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
-            if relative.as_posix() == "registry.json":
-                existing = json.loads(target.read_text(encoding="utf-8"))
-                canonical = json.loads(source.read_text(encoding="utf-8"))
-                if existing.get("workflows") != canonical.get("workflows"):
-                    raise ValueError(f"existing workflow registry definitions differ: {target}")
-                continue
             if _checksum(target) != _checksum(source):
                 raise ValueError(f"existing workflow asset differs: {target}")
             continue
         shutil.copyfile(source, target)
         installed.append(target.relative_to(root).as_posix())
+
+    source_registry = ASSET_ROOT / "registry.json"
+    target_registry = root / "workflows" / "registry.json"
+    canonical = json.loads(source_registry.read_text(encoding="utf-8"))
+    if not target_registry.exists():
+        shutil.copyfile(source_registry, target_registry)
+        installed.append(target_registry.relative_to(root).as_posix())
+        return installed
+
+    existing = json.loads(target_registry.read_text(encoding="utf-8"))
+    existing_workflows = existing.setdefault("workflows", {})
+    for workflow_id, workflow in canonical["workflows"].items():
+        current = existing_workflows.get(workflow_id)
+        if current is not None and current != workflow:
+            raise ValueError(
+                f"existing workflow registry definition differs for {workflow_id}: "
+                f"{target_registry}"
+            )
+        if current is None:
+            existing_workflows[workflow_id] = workflow
+    for channel_slug, default in canonical.get("channel_defaults", {}).items():
+        current = existing.setdefault("channel_defaults", {}).get(channel_slug)
+        if current is not None and current != default:
+            raise ValueError(
+                f"existing workflow default differs for {channel_slug}: "
+                f"{target_registry}"
+            )
+        if current is None:
+            existing["channel_defaults"][channel_slug] = default
+    if existing != json.loads(target_registry.read_text(encoding="utf-8")):
+        payload = json.dumps(existing, indent=2, ensure_ascii=False) + "\n"
+        atomic_write_text(target_registry, payload, fsync=True)
+        installed.append(target_registry.relative_to(root).as_posix())
     return installed
 
 

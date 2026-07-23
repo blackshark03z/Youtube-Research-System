@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger, research_execution_plan
+from . import bounded_research_foundation, channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger, research_execution_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1090,6 +1090,12 @@ def _map_workflow_write_error(exc: channel_workflow_write.ChannelWorkflowWriteEr
     return _v2_error(exc.code, exc.message, exc.status)
 
 
+def _map_bounded_research_error(
+    exc: bounded_research_foundation.BoundedResearchFoundationError,
+) -> V2Error:
+    return _v2_error(exc.code, exc.message, exc.status)
+
+
 def _channel_status_payload(root: Path | str, channel_slug: str) -> dict:
     channel = _load_channel_or_error(root, channel_slug)
     paths = channel_workspace.canonical_channel_paths(root, channel_slug)
@@ -1246,6 +1252,60 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                 }
             except research_execution_plan.ResearchExecutionPlanError as exc:
                 raise _v2_error(exc.code, exc.message, exc.status) from exc
+
+        if (
+            method in {"GET", "POST"}
+            and len(parts) == 7
+            and parts[0:3] == ["api", "v2", "channel-profiles"]
+            and parts[4] == "projects"
+            and parts[6] == "research-foundation-stage"
+        ):
+            channel_id = urllib.parse.unquote(parts[3])
+            project_id = urllib.parse.unquote(parts[5])
+            try:
+                if method == "POST":
+                    existing = bounded_research_foundation.get_bounded_research_foundation(
+                        root,
+                        channel_id,
+                        project_id,
+                    )
+                    result = bounded_research_foundation.execute_bounded_research_foundation(
+                        root,
+                        channel_id,
+                        project_id,
+                        payload,
+                    )
+                    return (200 if existing is not None else 201), result
+                return 200, {
+                    "channel_id": channel_id,
+                    "project_id": project_id,
+                    "workflow_binding": {
+                        "workflow_profile_id": (
+                            bounded_research_foundation.WORKFLOW_PROFILE_ID
+                        ),
+                        "workflow_version": (
+                            bounded_research_foundation.WORKFLOW_VERSION
+                        ),
+                        "workflow_definition_sha256": (
+                            bounded_research_foundation.WORKFLOW_DEFINITION_SHA256
+                        ),
+                    },
+                    "stage_id": bounded_research_foundation.STAGE_ID,
+                    "provider_budget": 0,
+                    "stop_after_stage": True,
+                    "expected_artifact_path": (
+                        bounded_research_foundation.ARTIFACT_RELATIVE_PATH
+                    ),
+                    "result": (
+                        bounded_research_foundation.get_bounded_research_foundation(
+                            root,
+                            channel_id,
+                            project_id,
+                        )
+                    ),
+                }
+            except bounded_research_foundation.BoundedResearchFoundationError as exc:
+                raise _map_bounded_research_error(exc) from exc
 
         if method == "GET" and parts[0:3] == ["api", "v2", "channel-profiles"]:
             channel_id = parts[3] if len(parts) >= 4 else None
@@ -4607,6 +4667,7 @@ function renderWorkflowProfilesWorkspace() {
     const bootstrapBusy = state.profileLifecycleAction.busy && state.profileLifecycleAction.kind === "bootstrap" && state.profileLifecycleAction.key === profile.channel_id;
     const projectBootstraps = Array.isArray(profile.project_bootstraps) ? profile.project_bootstraps : [];
     const researchPlans = Array.isArray(profile.research_execution_plans) ? profile.research_execution_plans : [];
+    const boundedFoundations = Array.isArray(profile.bounded_research_foundations) ? profile.bounded_research_foundations : [];
     const bootstrapRows = projectBootstraps.map((project) => {
       const lineage = project.channel_profile_lineage || {};
       const youtubeState = project.external_youtube_identity || {};
@@ -4620,6 +4681,50 @@ function renderWorkflowProfilesWorkspace() {
       const planResearch = plan && plan.research ? plan.research : {};
       const planAuthorization = plan && plan.execution_authorization ? plan.execution_authorization : {};
       const blockers = plan && plan.readiness && Array.isArray(plan.readiness.blockers) ? plan.readiness.blockers : [];
+      const boundedSummary = boundedFoundations.find((item) => item.project_id === project.project_id) || {};
+      const boundedResult = boundedSummary.result || null;
+      const boundedExecution = boundedResult && boundedResult.execution ? boundedResult.execution : null;
+      const boundedArtifact = boundedResult && boundedResult.artifact ? boundedResult.artifact : null;
+      const boundedBusy = state.profileLifecycleAction.busy && state.profileLifecycleAction.kind === "research-foundation" && state.profileLifecycleAction.key === planKey;
+      const boundedPanel = plan ? (boundedExecution ? `
+        <div style="margin-top:12px">
+          <div class="workspace-block-header">
+            <div>
+              <strong>Research Foundation</strong>
+              <div class="meta mono">${escapeHtml(boundedExecution.stage_id || "build_research_foundation")}</div>
+            </div>
+            <div>${pill(boundedExecution.execution_state || "COMPLETED")}</div>
+          </div>
+          <div class="mini-grid" style="margin-top:8px">
+            <div><strong>Workflow</strong><div class="meta mono">${escapeHtml(`${boundedExecution.workflow_binding.workflow_profile_id}@${boundedExecution.workflow_binding.workflow_version}`)}</div></div>
+            <div><strong>Provider calls</strong><div class="meta">${escapeHtml(String(boundedExecution.provider_calls_performed))}</div></div>
+            <div><strong>Stop boundary</strong><div class="meta">${boundedExecution.stop_after_stage ? "Stopped after one stage" : "UNKNOWN"}</div></div>
+            <div><strong>Artifact fingerprint</strong><div class="meta mono">${escapeHtml(boundedArtifact ? boundedArtifact.artifact_fingerprint : "NOT_AVAILABLE")}</div></div>
+          </div>
+        </div>
+      ` : `
+        <div style="margin-top:12px">
+          <div class="workspace-block-header">
+            <div>
+              <strong>Bounded Research Foundation</strong>
+              <div class="meta">One deterministic stage using persisted evidence only.</div>
+            </div>
+            <div>${pill("READY_FOR_AUTHORIZATION")}</div>
+          </div>
+          <div class="mini-grid" style="margin-top:8px">
+            <div><strong>Explicit workflow</strong><div class="meta mono">research_foundation_zero_provider@1</div></div>
+            <div><strong>Stage</strong><div class="meta mono">build_research_foundation</div></div>
+            <div><strong>Provider budget</strong><div class="meta">0</div></div>
+            <div><strong>Stop after stage</strong><div class="meta">Yes</div></div>
+            <div><strong>Expected artifact</strong><div class="meta mono">research/research_foundation_v1/research_foundation.json</div></div>
+            <div><strong>External evidence</strong><div class="meta">None will be acquired</div></div>
+          </div>
+          <div class="notice" style="margin-top:8px"><strong>Execution boundary</strong><span class="meta">Later stages remain unauthorized. No topic, script, job, provider, or Production Package action is available here.</span></div>
+          <div class="row" style="margin-top:12px">
+            <button class="primary" data-run-research-foundation="${escapeHtml(project.project_id || "")}" data-research-foundation-channel="${escapeHtml(profile.channel_id || "")}" data-research-foundation-plan="${escapeHtml(plan.plan_fingerprint || "")}"${boundedBusy ? " disabled" : ""}>${escapeHtml(boundedBusy ? "Building Foundation" : "Build Research Foundation")}</button>
+          </div>
+        </div>
+      `) : "";
       const planPanel = plan ? `
         <div style="margin-top:12px">
           <div class="workspace-block-header">
@@ -4636,6 +4741,7 @@ function renderWorkflowProfilesWorkspace() {
             <div><strong>Readiness</strong><div class="meta">${escapeHtml(plan.readiness ? plan.readiness.status : "NOT_READY")}</div></div>
           </div>
           ${blockers.length ? `<div class="notice" style="margin-top:8px"><strong>Missing readiness requirements</strong><span class="meta">${escapeHtml(blockers.map((item) => item.code || "UNKNOWN").join(", "))}</span></div>` : ""}
+          ${boundedPanel}
         </div>
       ` : `
         <details style="margin-top:12px">
@@ -6729,6 +6835,58 @@ async function createResearchExecutionPlanAction(button) {
   }
 }
 
+async function runResearchFoundationAction(button) {
+  const channelId = button.getAttribute("data-research-foundation-channel") || "";
+  const projectId = button.getAttribute("data-run-research-foundation") || "";
+  const expectedPlanFingerprint = button.getAttribute("data-research-foundation-plan") || "";
+  const planKey = `${channelId}:${projectId}`;
+  if (!channelId || !projectId || !expectedPlanFingerprint) {
+    state.profileLifecycleFeedback = { kind: "error", key: planKey, text: "Bounded execution lineage is unavailable. Refresh Profiles and try again." };
+    render();
+    return;
+  }
+  const requestId = ++state.profileLifecycleAction.requestId;
+  state.profileLifecycleAction = { busy: true, kind: "research-foundation", key: planKey, requestId };
+  state.profileLifecycleFeedback = { kind: "", key: planKey, text: "" };
+  render();
+  try {
+    const result = await v2Api(`channel-profiles/${encodeURIComponent(channelId)}/projects/${encodeURIComponent(projectId)}/research-foundation-stage`, {
+      method: "POST",
+      body: JSON.stringify({
+        expected_plan_fingerprint: expectedPlanFingerprint,
+        "workflow_binding": {
+          workflow_profile_id: "research_foundation_zero_provider",
+          workflow_version: "1",
+          workflow_definition_sha256: "D307EAE816E03A13A1568B5062538CBA6BD32994B5268398E6B0C8BCBC97C83E"
+        },
+        stage_id: "build_research_foundation",
+        authorization: {
+          decision: "AUTHORIZE_BOUNDED_RESEARCH_RUN",
+          authorized_by: "Profiles UI owner/operator",
+          authorization_reference: `profiles-ui:${channelId}:${projectId}:build-research-foundation`
+        },
+        provider_budget: 0,
+        stop_after_stage: true
+      })
+    });
+    if (requestId !== state.profileLifecycleAction.requestId) return;
+    state.profileLifecycleFeedback = {
+      kind: "success",
+      key: planKey,
+      text: `${result.execution.stage_id} completed with ${result.execution.provider_calls_performed} provider calls. Later stages remain unauthorized.`
+    };
+    await loadChannelProfiles();
+  } catch (error) {
+    if (requestId !== state.profileLifecycleAction.requestId) return;
+    state.profileLifecycleFeedback = { kind: "error", key: planKey, text: describeError(error, "Could not build the bounded Research Foundation.") };
+  } finally {
+    if (requestId === state.profileLifecycleAction.requestId) {
+      state.profileLifecycleAction = { busy: false, kind: null, key: null, requestId };
+      render();
+    }
+  }
+}
+
 async function loadChannels() {
   state.isLoadingChannels = true;
   state.errorMessage = "";
@@ -6844,6 +7002,11 @@ document.getElementById("profilesWorkspace").addEventListener("click", (event) =
   const researchPlanButton = event.target.closest("[data-create-research-plan]");
   if (researchPlanButton) {
     createResearchExecutionPlanAction(researchPlanButton);
+    return;
+  }
+  const researchFoundationButton = event.target.closest("[data-run-research-foundation]");
+  if (researchFoundationButton) {
+    runResearchFoundationAction(researchFoundationButton);
   }
 });
 document.getElementById("profilesWorkspace").addEventListener("input", (event) => {
