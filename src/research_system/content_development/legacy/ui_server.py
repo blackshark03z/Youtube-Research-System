@@ -1895,11 +1895,12 @@ HTML_PAGE = r"""<!doctype html>
     a { color:var(--accent-2); text-decoration:none; }
     a:hover { text-decoration:underline; }
     button, a, select, input, textarea, summary { outline-offset:2px; }
+    button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline:3px solid #fdb022; outline-offset:2px; }
     .app-header { padding:18px 24px; background:#102a43; color:#fff; display:flex; justify-content:space-between; gap:18px; align-items:flex-start; }
     .app-header h1 { margin:0; font-size:24px; letter-spacing:0; }
     .app-header p { margin:6px 0 0; color:#d9e2ec; font-size:14px; }
     .app-header-tools { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px; align-items:stretch; }
-    .header-chip { min-width:160px; background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.12); border-radius:8px; padding:10px 12px; }
+    .header-chip { min-width:160px; max-width:100%; background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.12); border-radius:8px; padding:10px 12px; }
     .header-chip span { display:block; color:#bcccdc; font-size:12px; margin-bottom:4px; }
     .header-chip strong { display:block; font-size:14px; line-height:1.35; overflow-wrap:anywhere; }
     .header-chip .pill { margin-top:2px; }
@@ -1912,36 +1913,39 @@ HTML_PAGE = r"""<!doctype html>
     h2 { margin:0 0 12px; font-size:18px; }
     h3 { margin:0 0 8px; font-size:15px; }
     label { display:block; margin:12px 0 6px; font-weight:700; font-size:13px; }
-    input, select, textarea { width:100%; border:1px solid #c7d1dd; border-radius:6px; padding:10px; font:inherit; background:#fff; }
+    input:not([type="checkbox"]):not([type="radio"]), select, textarea { min-width:0; width:100%; border:1px solid #c7d1dd; border-radius:6px; padding:10px; font:inherit; background:#fff; }
+    input[type="checkbox"], input[type="radio"] { width:auto; height:auto; margin:2px 0 0; flex:0 0 auto; accent-color:var(--accent); }
     textarea { min-height:190px; resize:vertical; }
-    button { border:0; border-radius:6px; padding:10px 12px; background:var(--accent); color:#fff; font-weight:700; cursor:pointer; }
+    button { max-width:100%; border:0; border-radius:6px; padding:10px 12px; background:var(--accent); color:#fff; font-weight:700; cursor:pointer; overflow-wrap:normal; word-break:normal; white-space:normal; }
     button.primary { background:var(--accent); color:#fff; }
     button.secondary { background:#334e68; color:#fff; }
     button.success { background:var(--good); color:#fff; }
     button.ghost { background:#eef2f6; color:#243b53; border:1px solid #c7d1dd; }
     button.danger { background:#b42318; }
     button:disabled { opacity:.5; cursor:not-allowed; }
-    .action-link { display:inline-flex; align-items:center; justify-content:center; border-radius:6px; padding:10px 12px; font-weight:700; border:1px solid transparent; text-decoration:none; }
+    .action-link { max-width:100%; display:inline-flex; align-items:center; justify-content:center; border-radius:6px; padding:10px 12px; font-weight:700; border:1px solid transparent; text-decoration:none; overflow-wrap:normal; word-break:normal; white-space:normal; }
     .action-link.primary { background:var(--accent); color:#fff; }
     .action-link.secondary { background:#eef2f6; color:#243b53; border-color:#c7d1dd; }
     .action-link.success { background:#ecfdf3; color:#027a48; border-color:#abefc6; }
-    .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    .row { min-width:0; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    .row > * { min-width:0; }
     .status { display:grid; gap:8px; }
-    .pill { display:inline-flex; align-items:center; border-radius:999px; padding:4px 9px; font-size:12px; font-weight:700; background:#eef2f6; color:#334e68; }
+    .pill { max-width:100%; display:inline-flex; align-items:center; border-radius:999px; padding:4px 9px; font-size:12px; line-height:1.3; font-weight:700; background:#eef2f6; color:#334e68; overflow-wrap:normal; word-break:normal; white-space:normal; text-align:left; }
     .pass { color:#027a48; background:#ecfdf3; }
     .missing { color:var(--bad); background:#fef3f2; }
     .pending { color:var(--warn); background:#fffaeb; }
     .result { display:grid; gap:14px; }
     .meta { color:var(--muted); font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
     .checks { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:8px; }
-    .check { border:1px solid var(--soft-line); border-radius:6px; padding:10px; display:flex; justify-content:space-between; gap:8px; background:#fff; }
+    .check { min-width:0; border:1px solid var(--soft-line); border-radius:6px; padding:10px; display:flex; justify-content:space-between; align-items:flex-start; gap:8px; background:#fff; }
+    .check > * { min-width:0; }
     .path { font-family: Consolas, monospace; font-size:13px; background:#f8fafc; border:1px solid var(--line); border-radius:6px; padding:10px; overflow-wrap:anywhere; }
     .card { border:1px solid var(--soft-line); border-radius:6px; padding:12px; background:#fbfcfe; }
     .stack { display:grid; gap:12px; }
     .summary-grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:10px; }
     .notice { border:1px solid #c7d1dd; background:#f8fafc; border-radius:6px; padding:12px; }
-    .notice strong { display:block; margin-bottom:6px; }
-    .mono { font-family: Consolas, monospace; font-size:13px; }
+    .notice strong { display:block; min-width:0; max-width:100%; margin-bottom:6px; overflow-wrap:anywhere; word-break:normal; }
+    .mono { min-width:0; font-family:Consolas, monospace; font-size:13px; overflow-wrap:anywhere; word-break:break-word; }
     .hidden { display:none; }
     .compact-label { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
     .workspace-tabs { min-width:0; display:grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap:8px; }
@@ -1951,7 +1955,13 @@ HTML_PAGE = r"""<!doctype html>
     .overview-hero { display:grid; gap:12px; }
     .next-action { border:1px solid #c7d1dd; background:#f8fafc; border-radius:8px; padding:14px; }
     .next-action strong { display:block; margin-bottom:6px; font-size:15px; }
-    .mini-grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px; }
+    .mini-grid { min-width:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap:10px; }
+    .comparison-selector-grid { min-width:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap:10px; }
+    .comparison-option { min-width:0; display:grid; grid-template-columns:auto minmax(0, 1fr); justify-content:initial; align-items:start; gap:5px 10px; min-height:0; }
+    .comparison-option input { grid-row:1 / span 2; }
+    .comparison-option-body { min-width:0; display:grid; gap:7px; }
+    .comparison-option-title { min-width:0; overflow-wrap:break-word; word-break:normal; white-space:normal; }
+    .comparison-option-status { align-items:flex-start; }
     .summary-item { padding:12px 0; border-top:1px solid var(--soft-line); }
     .summary-item:first-child { border-top:0; padding-top:0; }
     .summary-item strong { display:block; margin-bottom:4px; }
@@ -1974,8 +1984,9 @@ HTML_PAGE = r"""<!doctype html>
     .step-rail-top { display:flex; justify-content:space-between; gap:8px; align-items:center; }
     .step-token { font-weight:700; font-size:13px; }
     .step-title { font-size:13px; line-height:1.35; }
-    .compact-table { width:100%; border-collapse:collapse; font-size:14px; }
-    .compact-table th, .compact-table td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--soft-line); vertical-align:top; }
+    .compact-table { display:block; width:100%; max-width:100%; overflow-x:auto; overscroll-behavior-inline:contain; border-collapse:collapse; font-size:14px; }
+    .compact-table th, .compact-table td { min-width:140px; text-align:left; padding:10px 8px; border-bottom:1px solid var(--soft-line); vertical-align:top; overflow-wrap:break-word; word-break:normal; }
+    .compact-table th:first-child, .compact-table td:first-child { min-width:180px; }
     .compact-table th { font-size:12px; text-transform:uppercase; letter-spacing:.03em; color:var(--muted); }
     details { border:1px solid var(--soft-line); border-radius:6px; padding:10px 12px; background:#fff; }
     summary { cursor:pointer; font-weight:700; }
@@ -1990,6 +2001,14 @@ HTML_PAGE = r"""<!doctype html>
       .app-header { align-items:flex-start; flex-direction:column; }
       .app-header-tools { justify-content:flex-start; width:100%; }
       .workspace-tabs { grid-template-columns:1fr; }
+    }
+    @media (max-width: 640px) {
+      .app-header { padding:16px; }
+      .header-chip { min-width:0; flex:1 1 160px; }
+      .panel { padding:14px; }
+      .check:not(.comparison-option) { flex-direction:column; align-items:stretch; }
+      .row > button, .row > .action-link { width:100%; }
+      .workspace-block-header > .row { width:100%; }
     }
   </style>
 </head>
@@ -2608,6 +2627,19 @@ function friendlyStatusLabel(value) {
     CANDIDATE: "Candidate review needed",
     INPUT_READY: "Ready for workflow",
     READY_FOR_WORKFLOW: "Ready for workflow",
+    NOT_ELIGIBLE_FOR_NICHE_COMPARISON: "Not eligible for niche comparison",
+    NOT_ELIGIBLE_FOR_OPPORTUNITY_REVIEW: "Not eligible for opportunity review",
+    MARKET_CANDIDATE: "Market candidate",
+    TOPIC_CANDIDATE: "Topic candidate",
+    NICHE_LEVEL: "Niche level",
+    TOPIC_LEVEL: "Topic level",
+    SHORTLIST: "Shortlist",
+    SHORTLISTED: "Shortlisted",
+    WORKFLOW_POLICY: "Workflow policy",
+    CHANNEL_POLICY: "Channel policy",
+    READY_FOR_OWNER_REVIEW: "Ready for owner review",
+    NOT_AVAILABLE: "Not available",
+    NOT_CONFIGURED: "Not configured",
   };
   if (known[upper]) return known[upper];
   return raw ? humanizeIdentifier(raw) : "Waiting";
@@ -5223,14 +5255,20 @@ function renderWorkflowProfilesWorkspace() {
     const isEligible = record.opportunity_level === "NICHE_LEVEL" && record.safe_read_key;
     const checked = record.safe_read_key && selectedComparisonSet.has(record.safe_read_key);
     const disabled = !isEligible || (!checked && selectedComparisonKeys.length >= 4);
-    const helper = isEligible
-      ? `${record.source_type || "MARKET_CANDIDATE"} / ${record.validation_state || record.status || "UNKNOWN"}`
-      : `NOT_ELIGIBLE_FOR_NICHE_COMPARISON / ${record.opportunity_level || "UNKNOWN"}`;
+    const rawLabel = record.label || record.safe_read_key || "Missing identity";
+    const displayLabel = /^[a-z0-9]+(?:[_-][a-z0-9]+)+$/.test(rawLabel)
+      ? humanizeIdentifier(rawLabel)
+      : rawLabel;
+    const statusValues = isEligible
+      ? [record.source_type || "MARKET_CANDIDATE", record.validation_state || record.status || "UNKNOWN"]
+      : ["NOT_ELIGIBLE_FOR_NICHE_COMPARISON", record.opportunity_level || "UNKNOWN"];
     return `
-      <label class="check">
+      <label class="check comparison-option">
         <input type="checkbox" data-comparison-candidate="${escapeHtml(record.safe_read_key || "")}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}>
-        <strong>${escapeHtml(record.label || record.safe_read_key || "Missing identity")}</strong>
-        <div class="meta">${escapeHtml(helper)}</div>
+        <span class="comparison-option-body">
+          <strong class="comparison-option-title" title="${escapeHtml(rawLabel)}">${escapeHtml(displayLabel)}</strong>
+          <span class="row comparison-option-status">${statusValues.map((value) => pill(value)).join("")}</span>
+        </span>
       </label>
     `;
   }).join("") : `<div class="empty-state"><strong>No persisted niche candidates</strong><div class="meta">No local market candidate evidence is available for comparison.</div></div>`;
@@ -5239,14 +5277,14 @@ function renderWorkflowProfilesWorkspace() {
     const values = Array.isArray(dimension.values) ? dimension.values : [];
     const cells = comparisonSelected.map((candidate) => {
       const value = values.find((item) => item.safe_read_key === candidate.safe_read_key) || {};
-      return `<td><div>${comparisonValueHtml(value.value)}</div><div class="meta">${escapeHtml(value.evidence_state || "MISSING")} / ${escapeHtml(value.units || "NOT_AVAILABLE")}</div><div class="meta mono">${escapeHtml(value.source_ref || "NOT_AVAILABLE")}</div></td>`;
+      return `<td><div>${comparisonValueHtml(value.value)}</div><div class="meta">${escapeHtml(friendlyStatusLabel(value.evidence_state || "MISSING"))} / ${escapeHtml(friendlyStatusLabel(value.units || "NOT_AVAILABLE"))}</div><div class="meta mono">${escapeHtml(value.source_ref || "NOT_AVAILABLE")}</div></td>`;
     }).join("");
     const diagnostics = Array.isArray(dimension.diagnostics) && dimension.diagnostics.length
       ? `<div class="meta">${escapeHtml(dimension.diagnostics.map((item) => item.code || "DIAGNOSTIC").join(", "))}</div>`
       : "";
     return `
       <tr>
-        <td><strong>${escapeHtml(dimension.display_name || dimension.dimension_key || "Evidence")}</strong><div class="meta">${escapeHtml(dimension.dimension_class || "GENERIC_EVIDENCE_DIMENSION")}</div>${diagnostics}</td>
+        <td><strong>${escapeHtml(dimension.display_name || dimension.dimension_key || "Evidence")}</strong><div class="meta">${escapeHtml(friendlyStatusLabel(dimension.dimension_class || "GENERIC_EVIDENCE_DIMENSION"))}</div>${diagnostics}</td>
         <td>${pill(dimension.comparability_status || "UNKNOWN")}</td>
         ${cells}
       </tr>
@@ -5283,7 +5321,7 @@ function renderWorkflowProfilesWorkspace() {
   const policyHtml = policyNotes.length ? policyNotes.map((note) => `
     <tr>
       <td>${escapeHtml(note.label || "Policy")}</td>
-      <td>${escapeHtml(note.metadata_class || "MISSING")}</td>
+      <td>${escapeHtml(friendlyStatusLabel(note.metadata_class || "MISSING"))}</td>
       <td class="mono">${escapeHtml(note.source || "NOT_AVAILABLE")}</td>
     </tr>
   `).join("") : `<tr><td colspan="3" class="meta">No channel/workflow policy context is available.</td></tr>`;
@@ -5302,7 +5340,7 @@ function renderWorkflowProfilesWorkspace() {
       ? review.history.map((event) => `
         <tr>
           <td>${escapeHtml(event.recorded_at || "NOT_AVAILABLE")}</td>
-          <td>${escapeHtml(event.previous_state || "NOT_AVAILABLE")} -> ${escapeHtml(event.new_state || "NOT_AVAILABLE")}</td>
+          <td>${escapeHtml(friendlyStatusLabel(event.previous_state || "NOT_AVAILABLE"))} -> ${escapeHtml(friendlyStatusLabel(event.new_state || "NOT_AVAILABLE"))}</td>
           <td>${escapeHtml(event.reviewer || "NOT_AVAILABLE")}</td>
           <td>${escapeHtml(event.reason || "NOT_AVAILABLE")}</td>
         </tr>
@@ -5315,7 +5353,7 @@ function renderWorkflowProfilesWorkspace() {
     const reviewForm = review && review.eligible ? `
       <div class="mini-grid" style="margin-top:12px">
         <label class="check"><strong>New State</strong><select data-review-state="${escapeHtml(record.safe_read_key || "")}">
-          ${(review.allowed_states || []).map((stateName) => `<option value="${escapeHtml(stateName)}"${defaultReviewState === stateName ? " selected" : ""}>${escapeHtml(stateName)}</option>`).join("")}
+          ${(review.allowed_states || []).map((stateName) => `<option value="${escapeHtml(stateName)}"${defaultReviewState === stateName ? " selected" : ""}>${escapeHtml(friendlyStatusLabel(stateName))}</option>`).join("")}
         </select></label>
         <label class="check"><strong>Reviewer</strong><input data-review-reviewer="${escapeHtml(record.safe_read_key || "")}" value="${escapeHtml(draft.reviewer || "")}" placeholder="Reviewer name"></label>
         <label class="check"><strong>Reason</strong><textarea data-review-reason="${escapeHtml(record.safe_read_key || "")}" placeholder="Required reason">${escapeHtml(draft.reason || "")}</textarea></label>
@@ -5324,7 +5362,7 @@ function renderWorkflowProfilesWorkspace() {
         <button class="secondary" data-record-review="${escapeHtml(record.safe_read_key || "")}"${state.opportunityReviewAction.busy && state.opportunityReviewAction.safeReadKey === record.safe_read_key ? " disabled" : ""}>Record Review</button>
         <span class="meta">SHORTLISTED: Selected for further evaluation, not approved for execution.</span>
       </div>
-    ` : `<div class="notice" style="margin-top:12px"><strong>${escapeHtml(review && review.diagnostic ? review.diagnostic.code : "NOT_ELIGIBLE_FOR_OPPORTUNITY_REVIEW")}</strong><span class="meta">${escapeHtml(review && review.diagnostic ? review.diagnostic.message : "This record cannot receive a manual opportunity review event.")}</span></div>`;
+    ` : `<div class="notice" style="margin-top:12px"><strong title="${escapeHtml(review && review.diagnostic ? review.diagnostic.code : "NOT_ELIGIBLE_FOR_OPPORTUNITY_REVIEW")}">${escapeHtml(friendlyStatusLabel(review && review.diagnostic ? review.diagnostic.code : "NOT_ELIGIBLE_FOR_OPPORTUNITY_REVIEW"))}</strong><span class="meta">${escapeHtml(review && review.diagnostic ? review.diagnostic.message : "This record cannot receive a manual opportunity review event.")}</span></div>`;
     const reviewHtml = `
       <details open style="margin-top:12px">
         <summary>Manual Review Ledger</summary>
@@ -5354,8 +5392,8 @@ function renderWorkflowProfilesWorkspace() {
         <tr>
           <td><strong>${escapeHtml(field.field_name || "field")}</strong></td>
           <td>${comparisonValueHtml(field.value)}</td>
-          <td>${escapeHtml(field.provenance_type || "NOT_AVAILABLE")}</td>
-          <td>${escapeHtml(field.evidence_state || "NOT_AVAILABLE")}</td>
+          <td>${escapeHtml(friendlyStatusLabel(field.provenance_type || "NOT_AVAILABLE"))}</td>
+          <td>${escapeHtml(friendlyStatusLabel(field.evidence_state || "NOT_AVAILABLE"))}</td>
           <td class="mono">${escapeHtml(field.source_ref || "NOT_AVAILABLE")}</td>
         </tr>
       `).join("")
@@ -5371,7 +5409,7 @@ function renderWorkflowProfilesWorkspace() {
     const draftUnavailableReason = !record.safe_read_key
       ? "Draft unavailable: persisted identity is required."
       : (currentReviewState !== "SHORTLISTED"
-        ? `Draft unavailable: ${currentReviewState} is not SHORTLISTED.`
+        ? `Draft unavailable: ${friendlyStatusLabel(currentReviewState)} is not shortlisted.`
         : "Open the preview to inspect draft readiness from local evidence.");
     const provisionalCreateReady = channelDraft && draftReadiness.overall_state === "READY_FOR_OWNER_REVIEW";
     const provisionalCreateBusy = state.profileLifecycleAction.busy && state.profileLifecycleAction.kind === "create" && state.profileLifecycleAction.key === record.safe_read_key;
@@ -5404,18 +5442,18 @@ function renderWorkflowProfilesWorkspace() {
       </div>
       <div class="stack" style="margin-top:12px">
         <div class="check"><strong>Preview Label</strong><div class="meta">PREVIEW ONLY — NOT A CREATED CHANNEL</div></div>
-        <div class="check"><strong>Source Opportunity</strong><div class="meta">${escapeHtml(draftSource.source_type || "UNKNOWN")} / ${escapeHtml(draftSource.opportunity_level || "UNKNOWN")} / ${escapeHtml(draftSource.opportunity_id || "MISSING")}</div></div>
-        <div class="check"><strong>Latest Review</strong><div class="meta">${escapeHtml(draftLineage.projected_state || "PENDING_REVIEW")} by ${escapeHtml(draftLineage.reviewer || "NOT_AVAILABLE")} — ${escapeHtml(draftLineage.reason || "NOT_AVAILABLE")}</div></div>
+        <div class="check"><strong>Source Opportunity</strong><div class="meta">${escapeHtml(friendlyStatusLabel(draftSource.source_type || "UNKNOWN"))} / ${escapeHtml(friendlyStatusLabel(draftSource.opportunity_level || "UNKNOWN"))} / ${escapeHtml(draftSource.opportunity_id || "MISSING")}</div></div>
+        <div class="check"><strong>Latest Review</strong><div class="meta">${escapeHtml(friendlyStatusLabel(draftLineage.projected_state || "PENDING_REVIEW"))} by ${escapeHtml(draftLineage.reviewer || "NOT_AVAILABLE")} — ${escapeHtml(draftLineage.reason || "NOT_AVAILABLE")}</div></div>
         <div class="check"><strong>Review Fingerprint</strong><div class="meta mono">${escapeHtml(draftLineage.review_source_fingerprint || "NOT_AVAILABLE")}</div></div>
         <div class="check"><strong>Current Evidence Fingerprint</strong><div class="meta mono">${escapeHtml(draftLineage.current_source_fingerprint || "NOT_AVAILABLE")}</div></div>
         <div class="check"><strong>Evidence Changed Since Review</strong><div>${pill(draftLineage.source_evidence_changed_since_review ? "SOURCE_EVIDENCE_CHANGED_SINCE_REVIEW" : "UNCHANGED")}</div></div>
-        <div class="check"><strong>SHORTLISTED</strong><div class="meta">Selected for further evaluation, not approved for channel creation.</div></div>
-        <div class="check"><strong>READY_FOR_OWNER_REVIEW</strong><div class="meta">Draft is ready for owner review, not for automatic creation.</div></div>
-        <div class="check"><strong>Missing Required Fields</strong><div class="meta">${escapeHtml(draftMissingFields.length ? draftMissingFields.join(", ") : "NONE")}</div></div>
-        <div class="check"><strong>Owner Decision Fields</strong><div class="meta">${escapeHtml(draftOwnerFields.length ? draftOwnerFields.join(", ") : "NONE")}</div></div>
-        <div class="check"><strong>Policy Context Fields</strong><div class="meta">${escapeHtml(draftPolicyFields.length ? draftPolicyFields.join(", ") : "NONE")}</div></div>
-        <div class="check"><strong>Blockers</strong><div class="meta">${escapeHtml(draftBlockers.length ? draftBlockers.map((item) => item.code || "BLOCKER").join(", ") : "NONE")}</div></div>
-        <div class="check"><strong>Warnings</strong><div class="meta">${escapeHtml(draftWarnings.length ? draftWarnings.map((item) => item.code || "WARNING").join(", ") : "NONE")}</div></div>
+        <div class="check"><strong>Shortlisted</strong><div class="meta">Selected for further evaluation, not approved for channel creation.</div></div>
+        <div class="check"><strong>Ready for owner review</strong><div class="meta">Draft is ready for owner review, not for automatic creation.</div></div>
+        <div class="check"><strong>Missing Required Fields</strong><div class="meta">${escapeHtml(draftMissingFields.length ? draftMissingFields.map((value) => friendlyStatusLabel(value)).join(", ") : "None")}</div></div>
+        <div class="check"><strong>Owner Decision Fields</strong><div class="meta">${escapeHtml(draftOwnerFields.length ? draftOwnerFields.map((value) => friendlyStatusLabel(value)).join(", ") : "None")}</div></div>
+        <div class="check"><strong>Policy Context Fields</strong><div class="meta">${escapeHtml(draftPolicyFields.length ? draftPolicyFields.map((value) => friendlyStatusLabel(value)).join(", ") : "None")}</div></div>
+        <div class="check"><strong>Blockers</strong><div class="meta">${escapeHtml(draftBlockers.length ? draftBlockers.map((item) => friendlyStatusLabel(item.code || "BLOCKER")).join(", ") : "None")}</div></div>
+        <div class="check"><strong>Warnings</strong><div class="meta">${escapeHtml(draftWarnings.length ? draftWarnings.map((item) => friendlyStatusLabel(item.code || "WARNING")).join(", ") : "None")}</div></div>
       </div>
       ${draftDiagnostics}
       <table class="compact-table" style="margin-top:12px">
@@ -5442,7 +5480,7 @@ function renderWorkflowProfilesWorkspace() {
         <div class="workspace-block-header">
           <div>
             <h3 style="margin:0">${escapeHtml(record.label || "Opportunity Evidence")}</h3>
-            <div class="meta">${escapeHtml(record.source_type || "UNKNOWN_SOURCE")} / ${escapeHtml(record.opportunity_level || "UNKNOWN_LEVEL")} / ${escapeHtml(record.source_classification || "UNKNOWN_CLASSIFICATION")}</div>
+            <div class="meta">${escapeHtml(friendlyStatusLabel(record.source_type || "UNKNOWN_SOURCE"))} / ${escapeHtml(friendlyStatusLabel(record.opportunity_level || "UNKNOWN_LEVEL"))} / ${escapeHtml(friendlyStatusLabel(record.source_classification || "UNKNOWN_CLASSIFICATION"))}</div>
           </div>
           <div>${pill(record.validation_state || record.status || "UNKNOWN")}</div>
         </div>
@@ -5457,9 +5495,9 @@ function renderWorkflowProfilesWorkspace() {
           <div class="stack" style="margin-top:12px">
             <div class="check"><strong>Source</strong><div class="meta mono">${escapeHtml(record.source_ref || "NOT_AVAILABLE")}</div></div>
             <div class="check"><strong>Summary</strong><div class="meta">${escapeHtml(record.summary || "NOT_AVAILABLE")}</div></div>
-            <div class="check"><strong>Demand</strong><div class="meta">${escapeHtml(demand.status || "NOT_AVAILABLE")}</div></div>
-            <div class="check"><strong>Competition</strong><div class="meta">${escapeHtml(competition.status || "NOT_AVAILABLE")}</div></div>
-            <div class="check"><strong>Trend / Freshness</strong><div class="meta">${escapeHtml(trend.status || "NOT_AVAILABLE")}</div></div>
+            <div class="check"><strong>Demand</strong><div class="meta">${escapeHtml(friendlyStatusLabel(demand.status || "NOT_AVAILABLE"))}</div></div>
+            <div class="check"><strong>Competition</strong><div class="meta">${escapeHtml(friendlyStatusLabel(competition.status || "NOT_AVAILABLE"))}</div></div>
+            <div class="check"><strong>Trend / Freshness</strong><div class="meta">${escapeHtml(friendlyStatusLabel(trend.status || "NOT_AVAILABLE"))}</div></div>
             <div class="check"><strong>Production Fit</strong><div class="meta">${escapeHtml(record.production_fit_notes || "NOT_PROVEN")}</div></div>
           </div>
           ${diagnostics}
@@ -5497,7 +5535,7 @@ function renderWorkflowProfilesWorkspace() {
       <div class="workspace-block-header">
         <div>
           <h3 style="margin:0">Niche Opportunity Evidence</h3>
-          <div class="meta">MARKET_CANDIDATE records are shown as NICHE_LEVEL. TOPIC_CANDIDATE records are evidence only and stay TOPIC_LEVEL.</div>
+          <div class="meta">Market candidates are shown as niche-level records. Topic candidates remain topic-level evidence only.</div>
         </div>
         <div>${pill(opportunityPayload.status || "UNKNOWN")}</div>
       </div>
@@ -5516,16 +5554,16 @@ function renderWorkflowProfilesWorkspace() {
       <div class="workspace-block-header">
         <div>
           <h3 style="margin:0">Opportunity Evidence Comparison</h3>
-          <div class="meta">Read-only side-by-side comparison for 2-4 NICHE_LEVEL candidates. It shows raw persisted evidence only, with no aggregate score, ranking, or winner.</div>
+          <div class="meta">Read-only side-by-side comparison for 2-4 niche-level candidates. It shows raw persisted evidence only, with no aggregate score, ranking, or winner.</div>
         </div>
         <div>${pill(comparisonPayload.status || (eligibleComparisonRecords.length < 2 ? "INSUFFICIENT_CANDIDATES_FOR_COMPARISON" : "READY"))}</div>
       </div>
-      <div class="mini-grid" style="margin-top:12px">${comparisonSelectorHtml}</div>
+      <div class="comparison-selector-grid" style="margin-top:12px">${comparisonSelectorHtml}</div>
       <div class="row" style="margin-top:12px">
         <button id="compareOpportunityEvidenceBtn" class="secondary"${comparisonButtonDisabled ? " disabled" : ""}>Compare Evidence</button>
         <span class="meta">${escapeHtml(String(selectedComparisonKeys.length))} selected / max ${escapeHtml(String(comparisonPayload.max_candidates || 4))}</span>
       </div>
-      <div class="check" style="margin-top:12px"><strong>Eligible Level</strong><div class="meta">NICHE_LEVEL only. TOPIC_LEVEL records are marked NOT_ELIGIBLE_FOR_NICHE_COMPARISON.</div></div>
+      <div class="check" style="margin-top:12px"><strong>Eligible Level</strong><div class="meta">Niche-level records only. Topic-level records are marked not eligible for niche comparison.</div></div>
       ${comparisonErrorHtml}
       ${state.isLoadingOpportunityComparison ? `<div class="check" style="margin-top:12px"><strong>Comparison</strong>${pill("LOADING")}</div>` : comparisonMatrixHtml}
     </section>

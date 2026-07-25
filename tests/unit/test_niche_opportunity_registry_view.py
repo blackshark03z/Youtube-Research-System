@@ -218,7 +218,7 @@ def test_mist_specific_policy_context_is_channel_or_workflow_policy() -> None:
 def test_niche_opportunities_ui_contract_is_read_only() -> None:
     assert "niche-opportunities" in ui_server.HTML_PAGE
     assert "Niche Opportunity Evidence" in ui_server.HTML_PAGE
-    assert "MARKET_CANDIDATE records are shown as NICHE_LEVEL" in ui_server.HTML_PAGE
+    assert "Market candidates are shown as niche-level records" in ui_server.HTML_PAGE
     assert "Opportunity Write Actions" in ui_server.HTML_PAGE
 
 
