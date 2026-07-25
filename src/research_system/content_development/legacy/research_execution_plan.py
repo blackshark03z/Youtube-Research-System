@@ -894,6 +894,107 @@ def create_research_execution_plan(
         return load_research_execution_plan(plan_path)
 
 
+def propose_workflow_binding(
+    root: Path | str,
+    channel_id: str,
+    project_id: str,
+    workflow_binding: dict[str, Any],
+    *,
+    source_reference: str,
+    now_iso: str | None = None,
+) -> dict[str, Any]:
+    with _PLAN_WRITE_LOCK:
+        resolved_root = Path(root).resolve()
+        resolved = _resolve_project(resolved_root, channel_id, project_id)
+        normalized_binding = _normalize_workflow_binding(resolved_root, workflow_binding)
+        if normalized_binding is None:
+            raise _command_error("A workflow binding is required.")
+        normalized_reference = _require_text(
+            source_reference,
+            "planning_request.request_reference",
+            maximum=256,
+        )
+        plan_path = resolved["project_dir"] / PLAN_FILENAME
+        if not plan_path.exists():
+            raise ResearchExecutionPlanError(
+                "RESEARCH_PLAN_NOT_FOUND",
+                "The Research Execution Plan was not found.",
+                404,
+            )
+        current = load_research_execution_plan(plan_path)
+        current_workflow = current["workflow"]
+        if current_workflow["status"] == "PROPOSED_BINDING":
+            if (
+                current_workflow["binding"] == normalized_binding
+                and current["planning_request"]["request_reference"] == normalized_reference
+            ):
+                return current
+            raise ResearchExecutionPlanError(
+                "RESEARCH_PLAN_WORKFLOW_CONFLICT",
+                "A different Content Workflow binding is already recorded for this Research Brief.",
+                409,
+            )
+        if current_workflow["status"] != "NOT_BOUND":
+            raise ResearchExecutionPlanError(
+                "RESEARCH_PLAN_WORKFLOW_CONFLICT",
+                "The Research Execution Plan is not at the deferred workflow boundary.",
+                409,
+            )
+        updated = deepcopy(current)
+        updated["planning_request"]["request_reference"] = normalized_reference
+        updated["workflow"] = _build_workflow(resolved["bootstrap"], normalized_binding)
+        updated["dependencies"] = _build_dependencies(
+            updated["research_objective"],
+            normalized_binding,
+        )
+        updated["readiness"] = _build_readiness(
+            resolved["bootstrap"],
+            updated["research_objective"],
+            normalized_binding,
+        )
+        updated_at = now_iso or utc_now_iso()
+        _require_timestamp(updated_at, "updated_at")
+        updated["updated_at"] = updated_at
+        updated["plan_fingerprint"] = _fingerprint(_plan_material(updated))
+        validate_research_execution_plan(
+            updated,
+            expected_channel_id=channel_id,
+            expected_project_id=project_id,
+        )
+
+        original_bytes = plan_path.read_bytes()
+        fd, temp_name = tempfile.mkstemp(
+            prefix=f".{PLAN_FILENAME}.",
+            suffix=".tmp",
+            dir=str(plan_path.parent),
+        )
+        os.close(fd)
+        staged_path = Path(temp_name)
+        try:
+            _write_staged_plan(staged_path, updated)
+            if not plan_path.exists() or plan_path.read_bytes() != original_bytes:
+                raise ResearchExecutionPlanError(
+                    "RESEARCH_PLAN_CONFLICT",
+                    "The Research Execution Plan changed during workflow binding.",
+                    409,
+                )
+            _publish_plan(staged_path, plan_path)
+        except ResearchExecutionPlanError:
+            raise
+        except Exception as exc:
+            raise ResearchExecutionPlanError(
+                "RESEARCH_PLAN_WRITE_FAILED",
+                "The Content Workflow binding could not be published atomically.",
+                500,
+            ) from exc
+        finally:
+            try:
+                staged_path.unlink()
+            except FileNotFoundError:
+                pass
+        return load_research_execution_plan(plan_path)
+
+
 def get_research_execution_plan(
     root: Path | str,
     channel_id: str,

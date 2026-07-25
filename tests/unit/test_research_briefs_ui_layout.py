@@ -75,10 +75,12 @@ def test_responsive_breakpoints_and_research_actions_remain_available() -> None:
         "Channel Settings",
         "Create Research Brief",
         "View Brief",
+        "Continue to Content Workflow",
         "Download Markdown",
         "Download JSON",
         'id="researchBriefObservationFile"',
         "/api/v2/research-briefs",
+        "continue-content-workflow",
     ):
         assert text in ui_server.HTML_PAGE
 

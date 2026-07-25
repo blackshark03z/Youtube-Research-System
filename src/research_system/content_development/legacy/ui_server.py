@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import bounded_provider_evidence, bounded_research_foundation, channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger, owner_research_brief_flow, research_execution_plan
+from . import bounded_provider_evidence, bounded_research_foundation, channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger, owner_research_brief_flow, research_brief_content_adapter, research_execution_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1225,6 +1225,20 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                 raise _v2_error(exc.code, exc.message, exc.status) from exc
 
         if (
+            method == "POST"
+            and len(parts) == 5
+            and parts[0:3] == ["api", "v2", "research-briefs"]
+            and parts[4] == "continue-content-workflow"
+        ):
+            try:
+                return 200, research_brief_content_adapter.continue_owner_research_brief_to_content_workflow(
+                    root,
+                    urllib.parse.unquote(parts[3]),
+                )
+            except research_brief_content_adapter.ResearchBriefContentAdapterError as exc:
+                raise _v2_error(exc.code, exc.message, exc.status) from exc
+
+        if (
             method == "GET"
             and len(parts) == 6
             and parts[0:3] == ["api", "v2", "research-briefs"]
@@ -2195,10 +2209,12 @@ const state = {
   selectedWorkflowBundle: null,
   researchBriefProjects: [],
   selectedResearchBrief: null,
+  researchBriefWorkflowResult: null,
   researchBriefError: "",
   researchBriefFeedback: "",
   isLoadingResearchBriefs: false,
   researchBriefAction: { busy: false },
+  researchBriefWorkflowAction: { busy: false },
   researchBriefProgress: [],
   researchBriefDraft: {
     projectName: "",
@@ -4200,9 +4216,13 @@ function syncProjectManagementControls() {
 function renderProjectListState() {
   const stateTarget = document.getElementById("projectListState");
   const listTarget = document.getElementById("projectListPanel");
+  const workflowEntry = state.researchBriefWorkflowResult
+    ? researchBriefWorkflowResultHtml(state.researchBriefWorkflowResult)
+    : "";
 
   if (!state.selectedChannelSlug) {
     stateTarget.innerHTML = `
+      ${workflowEntry}
       <div class="check"><strong>Project</strong>${pill("WAITING")}</div>
       <div class="meta">Select a channel to load its canonical project list.</div>
     `;
@@ -4212,6 +4232,7 @@ function renderProjectListState() {
 
   if (state.isLoadingProjects && state.projects.length === 0) {
     stateTarget.innerHTML = `
+      ${workflowEntry}
       <div class="check"><strong>Project</strong>${pill("LOADING")}</div>
       <div class="meta">Loading canonical projects for the selected channel...</div>
     `;
@@ -4221,11 +4242,13 @@ function renderProjectListState() {
 
   if (state.projectListError) {
     stateTarget.innerHTML = `
+      ${workflowEntry}
       <div class="check"><strong>Project</strong>${pill("ERROR")}</div>
       <div class="meta">${escapeHtml(state.projectListError)}</div>
     `;
   } else {
     stateTarget.innerHTML = `
+      ${workflowEntry}
       <div class="check"><strong>Selected Project</strong>${pill(state.selectedProjectSlug ? "READY" : "WAITING")}</div>
       <div class="meta">${escapeHtml(state.selectedProjectSlug ? selectedProjectDisplayName() : "Start a new project or choose an existing one.")}</div>
     `;
@@ -5630,6 +5653,14 @@ function researchBriefOutputHtml() {
           <a class="action-link secondary" href="${escapeHtml(detail.download_json_url)}" download>Download JSON</a>
         </div>
       </div>
+      <div class="next-action" style="margin-top:12px">
+        <div>
+          <strong>Continue to Content Workflow</strong>
+          <div class="meta">Carry the selected topic forward while keeping topic approval and evidence gates explicit.</div>
+        </div>
+        <button type="button" class="primary" id="continueResearchBriefWorkflowBtn"${state.researchBriefWorkflowAction.busy ? " disabled" : ""}>${state.researchBriefWorkflowAction.busy ? "Preparing Workflow Entry..." : "Continue to Content Workflow"}</button>
+      </div>
+      ${state.researchBriefWorkflowResult ? researchBriefWorkflowResultHtml(state.researchBriefWorkflowResult) : ""}
       <div class="workspace-block">
         <section class="summary-item"><h3>Selected Topic</h3><div>${escapeHtml(brief.selected_topic)}</div></section>
         <section class="summary-item"><h3>Working Title</h3><div>${escapeHtml(brief.working_title)}</div></section>
@@ -5649,6 +5680,17 @@ function researchBriefOutputHtml() {
         <section class="summary-item"><h3>Recommended Next Use</h3><p>${escapeHtml(brief.recommended_next_use || "")}</p></section>
       </div>
     </section>
+  `;
+}
+
+function researchBriefWorkflowResultHtml(result) {
+  const gate = result.current_gate || {};
+  const approval = result.topic_approval || {};
+  return `
+    <div class="notice" style="margin-top:12px">
+      <strong>Content Workflow entry ${escapeHtml(result.status === "REUSED" ? "reused" : "created")}</strong>
+      <span class="meta">Topic approval: ${escapeHtml(approval.status || "REQUIRED")}. ${escapeHtml(gate.message || "Evidence requirements remain active.")}</span>
+    </div>
   `;
 }
 
@@ -7337,11 +7379,33 @@ async function loadResearchBriefProjects() {
 async function loadResearchBriefDetail(publicId) {
   try {
     state.researchBriefError = "";
+    state.researchBriefWorkflowResult = null;
+    state.researchBriefWorkflowAction = { busy: false };
     state.selectedResearchBrief = await v2Api(`research-briefs/${encodeURIComponent(publicId)}`);
     state.researchBriefProgress = Array.isArray(state.selectedResearchBrief.progress) ? state.selectedResearchBrief.progress : [];
     render();
   } catch (error) {
     state.researchBriefError = describeError(error, "Could not load this Research Brief.");
+    render();
+  }
+}
+
+async function continueResearchBriefWorkflowAction() {
+  const detail = state.selectedResearchBrief;
+  if (!detail || !detail.public_id || state.researchBriefWorkflowAction.busy) return;
+  state.researchBriefError = "";
+  state.researchBriefWorkflowAction = { busy: true };
+  render();
+  try {
+    state.researchBriefWorkflowResult = await v2Api(
+      `research-briefs/${encodeURIComponent(detail.public_id)}/continue-content-workflow`,
+      { method: "POST", body: JSON.stringify({}) }
+    );
+    setActiveWorkspace("workflow");
+  } catch (error) {
+    state.researchBriefError = describeError(error, "The Content Workflow entry could not be prepared.");
+  } finally {
+    state.researchBriefWorkflowAction = { busy: false };
     render();
   }
 }
@@ -7767,6 +7831,10 @@ document.getElementById("researchWorkspace").addEventListener("change", (event) 
 document.getElementById("researchWorkspace").addEventListener("click", (event) => {
   if (event.target.id === "createResearchBriefBtn") {
     createResearchBriefAction();
+    return;
+  }
+  if (event.target.id === "continueResearchBriefWorkflowBtn") {
+    continueResearchBriefWorkflowAction();
     return;
   }
   const viewButton = event.target.closest("[data-view-research-brief]");
