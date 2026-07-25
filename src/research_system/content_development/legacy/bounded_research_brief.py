@@ -33,8 +33,10 @@ EXECUTION_SCHEMA_NAME = "bounded-research-brief-execution"
 SCHEMA_VERSION = "1.0.0"
 RUN_DIRECTORY = "research/research_brief_v1"
 ARTIFACT_FILENAME = "research_brief.json"
+MARKDOWN_FILENAME = "research_brief.md"
 EXECUTION_FILENAME = "execution.json"
 ARTIFACT_RELATIVE_PATH = f"{RUN_DIRECTORY}/{ARTIFACT_FILENAME}"
+MARKDOWN_RELATIVE_PATH = f"{RUN_DIRECTORY}/{MARKDOWN_FILENAME}"
 FOUNDATION_RELATIVE_PATH = bounded_research_foundation.ARTIFACT_RELATIVE_PATH
 RECOVERY_RELATIVE_PATH = "research/.provider_evidence_v1.request.json"
 PROVIDER_ARTIFACT_RELATIVE_PATH = (
@@ -366,7 +368,7 @@ def _load_foundation(
     return {"path": path, "sha256": sha256, "artifact": artifact}
 
 
-def _load_terminal_recovery(resolved: dict[str, Any]) -> dict[str, Any]:
+def _load_provider_state(resolved: dict[str, Any]) -> dict[str, Any]:
     marker_path = resolved["project_dir"] / RECOVERY_RELATIVE_PATH
     provider_path = resolved["project_dir"] / PROVIDER_ARTIFACT_RELATIVE_PATH
     if provider_path.exists():
@@ -376,11 +378,12 @@ def _load_terminal_recovery(resolved: dict[str, Any]) -> dict[str, Any]:
             409,
         )
     if not marker_path.is_file():
-        raise _error(
-            "TERMINAL_PROVIDER_RECOVERY_REQUIRED",
-            "The terminal provider recovery marker is absent.",
-            409,
-        )
+        return {
+            "path": None,
+            "sha256": None,
+            "state": "NOT_ATTEMPTED",
+            "marker": None,
+        }
     marker = _load_json(marker_path, code="PROVIDER_RECOVERY_MARKER_INVALID")
     reconciliation = marker.get("reconciliation")
     if (
@@ -398,6 +401,7 @@ def _load_terminal_recovery(resolved: dict[str, Any]) -> dict[str, Any]:
     return {
         "path": marker_path,
         "sha256": _sha256(marker_path),
+        "state": "TERMINAL_UNRECOVERABLE",
         "marker": marker,
     }
 
@@ -591,10 +595,10 @@ def _resolve_source_evidence(
     expected_video_count = foundation["factual_context"]["competition"]["metrics"][
         "video_count"
     ]
-    if len(videos) != expected_video_count or len(videos) != 6:
+    if len(videos) != expected_video_count or not videos:
         raise _error(
             "RESEARCH_BRIEF_SOURCE_INVALID",
-            "The Foundation must resolve to exactly six observed videos.",
+            "The Foundation observed-video count does not match its persisted sources.",
             409,
         )
     channels_by_id = {
@@ -619,10 +623,10 @@ def _resolve_source_evidence(
     expected_channel_count = foundation["factual_context"]["competition"]["metrics"][
         "channel_count"
     ]
-    if len(observed_channels) != expected_channel_count or len(observed_channels) != 6:
+    if len(observed_channels) != expected_channel_count or not observed_channels:
         raise _error(
             "RESEARCH_BRIEF_SOURCE_INVALID",
-            "The Foundation must resolve to exactly six observed channels.",
+            "The Foundation observed-channel count does not match its persisted sources.",
             409,
         )
     source_material = {
@@ -766,6 +770,15 @@ def _brief_body(artifact: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def render_markdown_projection(artifact: dict[str, Any]) -> str:
+    validate_research_brief_artifact(artifact)
+    return (
+        "<!-- canonical_json_schema: research-brief-artifact/1.0.0 -->\n"
+        f"<!-- canonical_json_fingerprint: {artifact['artifact_fingerprint']} -->\n\n"
+        f"{artifact['brief_body_markdown']}"
+    )
+
+
 def _artifact_material(artifact: dict[str, Any]) -> dict[str, Any]:
     material = deepcopy(artifact)
     material.pop("artifact_fingerprint", None)
@@ -785,6 +798,9 @@ def _build_artifact(
     selected = evidence["selected"]
     observed_videos = _observed_videos(evidence)
     observed_channels = _observed_channels(evidence)
+    historical_fixture = (
+        foundation["source_opportunity"]["label"] == "soldiers_following_generals"
+    )
     median = foundation["factual_context"]["trend"]["metrics"][
         "median_views_per_day"
     ]
@@ -805,9 +821,11 @@ def _build_artifact(
             "source_evidence_fingerprint": evidence[
                 "source_evidence_fingerprint"
             ],
-            "provider_recovery_marker_path": RECOVERY_RELATIVE_PATH,
+            "provider_recovery_marker_path": (
+                RECOVERY_RELATIVE_PATH if recovery["path"] is not None else None
+            ),
             "provider_recovery_marker_sha256": recovery["sha256"],
-            "provider_recovery_state": "TERMINAL_UNRECOVERABLE",
+            "provider_recovery_state": recovery["state"],
             "provider_artifact_state": "ABSENT",
         },
         "evidence_status": "EVIDENCE_LIMITED",
@@ -829,7 +847,8 @@ def _build_artifact(
             ),
             "selection_reason": (
                 "This was the only linked candidate whose demand anchor exactly "
-                "matched the Foundation seed query, and its six-video/six-channel "
+                "matched the Foundation seed query, and its "
+                f"{len(observed_videos)}-video/{len(observed_channels)}-channel "
                 "cluster preserves the Foundation median while retaining the "
                 "recorded demand-specificity hard-gate limitation."
             ),
@@ -852,14 +871,15 @@ def _build_artifact(
             "DERIVED_ANALYSIS": {
                 "classification": "DERIVED_ANALYSIS",
                 "strongest_supported_content_angle": (
-                    "A demand-gap brief about why soldiers chose generals over Rome: "
-                    "the observed results cluster around famous generals, equipment, "
-                    "and adjacent military stories, so the soldier-loyalty question "
-                    "is a distinct research angle rather than an evidenced mechanism."
+                    f"A demand-gap brief anchored to '{selected['demand_anchor']}': "
+                    "the observed titles and channels define a traceable comparison "
+                    "set, while the answer to the research question remains a "
+                    "hypothesis rather than observed evidence."
                 ),
                 "why_topic_appears_usable_or_promising": (
                     "The topic has a stable shortlist identity, an exact seed-query "
-                    "anchor, six traceable videos across six channels, and a recorded "
+                    f"anchor, {len(observed_videos)} traceable videos across "
+                    f"{len(observed_channels)} channels, and a recorded "
                     f"median of {median:.3f} views/day. It is usable for further "
                     "evidence collection, not for factual scripting."
                 ),
@@ -869,24 +889,28 @@ def _build_artifact(
             },
             "NOT_PROVEN": {
                 "classification": "NOT_PROVEN",
-                "historical_mechanism_evidence": "NOT_PROVEN",
+                (
+                    "historical_mechanism_evidence"
+                    if historical_fixture
+                    else "factual_claim_evidence"
+                ): "NOT_PROVEN",
                 "provider_artifact": "ABSENT",
-                "provider_recovery_state": "TERMINAL_UNRECOVERABLE",
+                "provider_recovery_state": recovery["state"],
                 "gaps": deepcopy(foundation["evidence_gaps"]),
                 "script_forbidden_claims": [
                     (
-                        "Roman soldiers followed generals because pay, loot, land, "
-                        "and survival came from commanders."
+                        f"The premise '{selected['one_sentence_premise']}' is an "
+                        "established factual conclusion."
                     ),
                     (
-                        "Any specific institutional, financial, or personal-loyalty "
-                        "mechanism caused soldiers to act against Rome."
+                        "Any causal mechanism or explanatory claim that is not "
+                        "supported by evidence beyond the observation input."
                     ),
                     (
-                        "The six observed videos prove demand for the exact "
-                        "soldier-loyalty premise."
+                        f"The {len(observed_videos)} observed videos prove demand "
+                        "for the exact research premise."
                     ),
-                    "The working title or premise is historically verified.",
+                    "The working title or premise is factually verified.",
                 ],
             },
             "PLANNING_QUESTIONS": {
@@ -896,9 +920,8 @@ def _build_artifact(
             },
         },
         "practical_next_use_recommendation": (
-            "Use this brief to scope a targeted source-verification pass for the "
-            "historical mechanisms before any factual script; retain the working "
-            "title and demand-gap framing only as hypotheses."
+            "Use this brief to scope targeted source verification before any factual "
+            "script; retain the working title and demand-gap framing only as hypotheses."
         ),
         "counts": {
             "selected_topics": 1,
@@ -1011,10 +1034,16 @@ def validate_research_brief_artifact(
             "Derived analysis classification is invalid.",
             500,
         )
+    claim_evidence_status = not_proven.get(
+        "factual_claim_evidence",
+        not_proven.get("historical_mechanism_evidence"),
+    )
     if (
         not_proven.get("classification") != "NOT_PROVEN"
-        or not_proven.get("historical_mechanism_evidence") != "NOT_PROVEN"
+        or claim_evidence_status != "NOT_PROVEN"
         or not_proven.get("provider_artifact") != "ABSENT"
+        or not_proven.get("provider_recovery_state")
+        not in {"NOT_ATTEMPTED", "TERMINAL_UNRECOVERABLE"}
     ):
         raise _error(
             "RESEARCH_BRIEF_SCHEMA_INVALID",
@@ -1046,23 +1075,24 @@ def validate_research_brief_artifact(
     channels = observed.get("channels")
     if (
         not isinstance(videos, list)
-        or len(videos) != 6
-        or len({item.get("video_id") for item in videos}) != 6
+        or not videos
+        or len({item.get("video_id") for item in videos}) != len(videos)
         or not isinstance(channels, list)
-        or len(channels) != 6
-        or len({item.get("youtube_channel_id") for item in channels}) != 6
+        or not channels
+        or len({item.get("youtube_channel_id") for item in channels})
+        != len(channels)
     ):
         raise _error(
             "RESEARCH_BRIEF_SCHEMA_INVALID",
-            "The six observed videos and six observed channels must remain traceable.",
+            "Observed videos and channels must remain non-empty and traceable.",
             500,
         )
     counts = artifact["counts"]
     expected_counts = {
         "selected_topics": 1,
         "research_briefs": 1,
-        "observed_videos": 6,
-        "observed_channels": 6,
+        "observed_videos": len(videos),
+        "observed_channels": len(channels),
         "provider_calls": 0,
         "external_network_calls": 0,
         "scripts": 0,
@@ -1213,6 +1243,7 @@ def validate_execution_record(record: Any) -> dict[str, Any]:
 
 def _load_result(run_dir: Path) -> dict[str, Any]:
     artifact_path = run_dir / ARTIFACT_FILENAME
+    markdown_path = run_dir / MARKDOWN_FILENAME
     execution_path = run_dir / EXECUTION_FILENAME
     if not artifact_path.is_file() or not execution_path.is_file():
         raise _error(
@@ -1238,7 +1269,19 @@ def _load_result(run_dir: Path) -> dict[str, Any]:
             "Research brief artifact and execution lineage differ.",
             500,
         )
-    return {"artifact": artifact, "execution": execution}
+    if markdown_path.exists():
+        expected_markdown = render_markdown_projection(artifact).encode("utf-8")
+        if markdown_path.read_bytes() != expected_markdown:
+            raise _error(
+                "RESEARCH_BRIEF_RESULT_INVALID",
+                "Research brief Markdown is not a deterministic JSON projection.",
+                500,
+            )
+    return {
+        "artifact": artifact,
+        "execution": execution,
+        "markdown_path": MARKDOWN_RELATIVE_PATH if markdown_path.exists() else None,
+    }
 
 
 def get_bounded_research_brief(
@@ -1268,7 +1311,7 @@ def execute_bounded_research_brief(
         resolved = _resolve_project(resolved_root, channel_id, project_id)
         _verify_workflow(resolved_root, normalized["workflow_binding"])
         foundation = _load_foundation(resolved, normalized)
-        recovery = _load_terminal_recovery(resolved)
+        recovery = _load_provider_state(resolved)
         evidence = _resolve_source_evidence(
             resolved_root,
             foundation["artifact"],
@@ -1327,13 +1370,18 @@ def execute_bounded_research_brief(
             _write_json(staged_dir / ARTIFACT_FILENAME, artifact)
             if fail_stage == "after_artifact_staged":
                 raise OSError("simulated failure after artifact staging")
+            markdown = render_markdown_projection(artifact).encode("utf-8")
+            with (staged_dir / MARKDOWN_FILENAME).open("wb") as handle:
+                handle.write(markdown)
+                handle.flush()
+                os.fsync(handle.fileno())
             _write_json(staged_dir / EXECUTION_FILENAME, execution)
             if fail_stage == "before_publish":
                 raise OSError("simulated failure before publication")
             _load_result(staged_dir)
 
             current_foundation = _load_foundation(resolved, normalized)
-            current_recovery = _load_terminal_recovery(resolved)
+            current_recovery = _load_provider_state(resolved)
             current_evidence = _resolve_source_evidence(
                 resolved_root,
                 current_foundation["artifact"],

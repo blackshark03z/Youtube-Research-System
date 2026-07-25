@@ -534,6 +534,9 @@ def _build_artifact(
 ) -> dict[str, Any]:
     opportunity = evidence["opportunity"]
     review_event = evidence["review_event"]
+    seed_queries = opportunity["audience_or_market"]["seed_queries"]
+    primary_query = seed_queries[0] if seed_queries else opportunity["label"]
+    historical_fixture = opportunity["label"] == "soldiers_following_generals"
     artifact = {
         "schema_name": ARTIFACT_SCHEMA_NAME,
         "schema_version": SCHEMA_VERSION,
@@ -582,9 +585,17 @@ def _build_artifact(
                 "reason": "Persisted opportunity evidence does not prove production fit.",
             },
             {
-                "field": "historical_claim_evidence",
+                "field": (
+                    "historical_claim_evidence"
+                    if historical_fixture
+                    else "factual_claim_evidence"
+                ),
                 "status": "NOT_PROVEN",
-                "reason": "No provider-backed or primary-source historical evidence was acquired.",
+                "reason": (
+                    "No provider-backed or primary-source historical evidence was acquired."
+                    if historical_fixture
+                    else "No external or primary-source factual evidence was acquired."
+                ),
             },
             {
                 "field": "topic_specificity",
@@ -594,17 +605,32 @@ def _build_artifact(
             {
                 "field": "causal_explanation",
                 "status": "NOT_PROVEN",
-                "reason": "Observed market metrics do not prove why soldiers followed generals.",
+                "reason": (
+                    "Observed market metrics do not prove why soldiers followed generals."
+                    if historical_fixture
+                    else "Observed market metrics do not prove the answer to the research question."
+                ),
             },
         ],
         "bounded_research_questions": [
             {
-                "question_id": "question:historical_mechanisms",
+                "question_id": (
+                    "question:historical_mechanisms"
+                    if historical_fixture
+                    else "question:evidence_requirements"
+                ),
                 "classification": "DERIVED_PLANNING_QUESTION",
                 "evidence_status": "NOT_EVIDENCE",
                 "question": (
-                    "Which documented institutional, financial, and personal-loyalty "
-                    "mechanisms led Roman soldiers to follow individual generals?"
+                    (
+                        "Which documented institutional, financial, and personal-loyalty "
+                        "mechanisms led Roman soldiers to follow individual generals?"
+                    )
+                    if historical_fixture
+                    else (
+                        "What documented evidence is required to answer: "
+                        f"{primary_query.rstrip('?')}?"
+                    )
                 ),
                 "derived_from": [
                     "source_opportunity_identity",
@@ -629,8 +655,11 @@ def _build_artifact(
                 "classification": "DERIVED_PLANNING_QUESTION",
                 "evidence_status": "NOT_EVIDENCE",
                 "question": (
-                    "What factual coverage gaps remain across the six observed videos "
-                    "and six observed channels?"
+                    "What factual coverage gaps remain across the "
+                    f"{opportunity['competition_evidence_summary']['metrics']['video_count']} "
+                    "observed videos and "
+                    f"{opportunity['competition_evidence_summary']['metrics']['channel_count']} "
+                    "observed channels?"
                 ),
                 "derived_from": ["competition"],
             },

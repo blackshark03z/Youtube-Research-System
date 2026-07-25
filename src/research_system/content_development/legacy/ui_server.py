@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import bounded_provider_evidence, bounded_research_foundation, channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger, research_execution_plan
+from . import bounded_provider_evidence, bounded_research_foundation, channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger, owner_research_brief_flow, research_execution_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1182,6 +1182,68 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
         raise _v2_error("INVALID_REQUEST", "Invalid v2 route.", 404)
 
     try:
+        if method in {"GET", "POST"} and parts == ["api", "v2", "research-briefs"]:
+            try:
+                if method == "POST":
+                    return 201, owner_research_brief_flow.create_owner_research_brief(
+                        root,
+                        payload,
+                    )
+                return 200, {
+                    "projects": owner_research_brief_flow.list_owner_research_briefs(
+                        root
+                    )
+                }
+            except owner_research_brief_flow.OwnerResearchBriefFlowError as exc:
+                raise _v2_error(exc.code, exc.message, exc.status) from exc
+
+        if (
+            method == "GET"
+            and parts == ["api", "v2", "research-briefs", "template"]
+        ):
+            try:
+                download = owner_research_brief_flow.input_template_download()
+                return 200, {
+                    "__binary__": download["body_bytes"],
+                    "content_type": download["content_type"],
+                    "filename": download["filename"],
+                }
+            except owner_research_brief_flow.OwnerResearchBriefFlowError as exc:
+                raise _v2_error(exc.code, exc.message, exc.status) from exc
+
+        if (
+            method == "GET"
+            and len(parts) == 4
+            and parts[0:3] == ["api", "v2", "research-briefs"]
+        ):
+            try:
+                return 200, owner_research_brief_flow.get_owner_research_brief(
+                    root,
+                    urllib.parse.unquote(parts[3]),
+                )
+            except owner_research_brief_flow.OwnerResearchBriefFlowError as exc:
+                raise _v2_error(exc.code, exc.message, exc.status) from exc
+
+        if (
+            method == "GET"
+            and len(parts) == 6
+            and parts[0:3] == ["api", "v2", "research-briefs"]
+            and parts[4] == "download"
+        ):
+            try:
+                download = owner_research_brief_flow.download_owner_research_brief(
+                    root,
+                    urllib.parse.unquote(parts[3]),
+                    urllib.parse.unquote(parts[5]),
+                )
+                return 200, {
+                    "__binary__": download["body_bytes"],
+                    "content_type": download["content_type"],
+                    "filename": download["filename"],
+                }
+            except owner_research_brief_flow.OwnerResearchBriefFlowError as exc:
+                raise _v2_error(exc.code, exc.message, exc.status) from exc
+
         if method == "GET" and parts == ["api", "v2", "channels"]:
             channels = channel_workspace.list_channels(root)
             return 200, {
@@ -1881,7 +1943,7 @@ HTML_PAGE = r"""<!doctype html>
     .mono { font-family: Consolas, monospace; font-size:13px; }
     .hidden { display:none; }
     .compact-label { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
-    .workspace-tabs { display:grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap:8px; }
+    .workspace-tabs { display:grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap:8px; }
     .workspace-tab { width:100%; background:#eef2f6; color:#243b53; border:1px solid #d6dde6; text-align:left; }
     .workspace-tab.active { background:#102a43; color:#fff; border-color:#102a43; box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
     .workspace-view { display:grid; gap:16px; }
@@ -1958,6 +2020,7 @@ HTML_PAGE = r"""<!doctype html>
         <h2>Workspace</h2>
         <div id="workspaceNav" class="workspace-tabs" role="tablist" aria-label="Collector work areas">
           <button type="button" class="workspace-tab" id="navOverviewBtn" data-workspace="overview">Overview</button>
+          <button type="button" class="workspace-tab" id="navResearchBtn" data-workspace="research">Research Briefs</button>
           <button type="button" class="workspace-tab" id="navProfilesBtn" data-workspace="profiles">Profiles</button>
           <button type="button" class="workspace-tab" id="navWorkflowBtn" data-workspace="workflow">Content Workflow</button>
           <button type="button" class="workspace-tab" id="navAnalyticsBtn" data-workspace="analytics">Analytics</button>
@@ -2000,6 +2063,48 @@ HTML_PAGE = r"""<!doctype html>
 
       <section id="overviewWorkspace" class="workspace-view">
         <div id="summaryPanel" class="result"></div>
+      </section>
+
+      <section id="researchWorkspace" class="workspace-view hidden">
+        <div class="panel">
+          <div class="workspace-block-header">
+            <div>
+              <h2>Create Research Brief</h2>
+            </div>
+            <a class="action-link secondary" href="/api/v2/research-briefs/template" download>Download Input Template</a>
+          </div>
+          <div class="summary-grid">
+            <div>
+              <label for="researchBriefProjectName">Project name</label>
+              <input id="researchBriefProjectName" maxlength="120" autocomplete="off">
+            </div>
+            <div>
+              <label for="researchBriefQuestion">Research question or topic</label>
+              <input id="researchBriefQuestion" maxlength="500" autocomplete="off">
+            </div>
+            <div>
+              <label for="researchBriefMarket">Target market</label>
+              <input id="researchBriefMarket" maxlength="64" value="US" autocomplete="off">
+            </div>
+            <div>
+              <label for="researchBriefLanguage">Output language</label>
+              <input id="researchBriefLanguage" maxlength="64" value="English" autocomplete="off">
+            </div>
+          </div>
+          <label for="researchBriefObservationFile">Observation input</label>
+          <input id="researchBriefObservationFile" type="file" accept="application/json,.json">
+          <div id="researchBriefFileState" class="meta" style="margin-top:8px"></div>
+          <div class="row" style="margin-top:14px">
+            <button type="button" class="primary" id="createResearchBriefBtn">Create Research Brief</button>
+          </div>
+          <div id="researchBriefProgress" class="step-rail" style="margin-top:14px"></div>
+          <div id="researchBriefFeedback" class="status" style="margin-top:12px"></div>
+        </div>
+        <div id="researchBriefOutputPanel" class="result"></div>
+        <div class="panel">
+          <h2>Recent Research Briefs</h2>
+          <div id="researchBriefHistoryPanel" class="stack"></div>
+        </div>
       </section>
 
       <section id="profilesWorkspace" class="workspace-view hidden">
@@ -2060,6 +2165,21 @@ const state = {
   selectedProjectWorkflow: null,
   selectedWorkflowStepId: null,
   selectedWorkflowBundle: null,
+  researchBriefProjects: [],
+  selectedResearchBrief: null,
+  researchBriefError: "",
+  researchBriefFeedback: "",
+  isLoadingResearchBriefs: false,
+  researchBriefAction: { busy: false },
+  researchBriefProgress: [],
+  researchBriefDraft: {
+    projectName: "",
+    researchQuestion: "",
+    targetMarket: "US",
+    outputLanguage: "English",
+    observationInput: null,
+    observationFileName: ""
+  },
   pastedOutputDraft: "",
   parsedOutputResult: null,
   parsedOutputError: "",
@@ -2296,7 +2416,7 @@ function selectedChannelRecord() {
 }
 
 function activeWorkspaceList() {
-  return ["overview", "profiles", "workflow", "analytics"];
+  return ["overview", "research", "profiles", "workflow", "analytics"];
 }
 
 function currentWorkflowState() {
@@ -2503,6 +2623,7 @@ function generatedReportsSummary(analytics) {
 
 function defaultPrimaryActionForWorkspace(workspaceId) {
   if (workspaceId === "overview") return "recommendedActionBtn";
+  if (workspaceId === "research") return "createResearchBriefBtn";
   if (workspaceId === "workflow") return "workflowPrimaryAction";
   if (workspaceId === "analytics") return "syncAnalyticsCollectorBtn";
   return "";
@@ -3689,10 +3810,12 @@ function renderWorkspaceNavigation() {
     button.setAttribute("aria-pressed", active ? "true" : "false");
   });
   const overview = document.getElementById("overviewWorkspace");
+  const research = document.getElementById("researchWorkspace");
   const profiles = document.getElementById("profilesWorkspace");
   const workflow = document.getElementById("workflowWorkspace");
   const analytics = document.getElementById("analyticsWorkspace");
   if (overview) overview.style.display = state.activeWorkspace === "overview" ? "grid" : "none";
+  if (research) research.style.display = state.activeWorkspace === "research" ? "grid" : "none";
   if (profiles) profiles.style.display = state.activeWorkspace === "profiles" ? "grid" : "none";
   if (workflow) workflow.style.display = state.activeWorkspace === "workflow" ? "grid" : "none";
   if (analytics) analytics.style.display = state.activeWorkspace === "analytics" ? "grid" : "none";
@@ -3738,6 +3861,10 @@ function renderWorkspaceIntro() {
   }
   if (state.activeWorkspace === "workflow") {
     message.textContent = "Content Workflow covers creating, continuing, reviewing, and exporting content for the selected project.";
+    return;
+  }
+  if (state.activeWorkspace === "research") {
+    message.textContent = "Create and retrieve evidence-limited Research Briefs.";
     return;
   }
   if (state.activeWorkspace === "profiles") {
@@ -5399,6 +5526,143 @@ function renderWorkflowProfilesWorkspace() {
   `;
 }
 
+function researchBriefProgressHtml() {
+  const progress = state.researchBriefProgress.length
+    ? state.researchBriefProgress
+    : [
+        { label: "Preparing input", status: "WAITING" },
+        { label: "Building Research Foundation", status: "WAITING" },
+        { label: "Compiling Research Brief", status: "WAITING" },
+        { label: "Completed", status: "WAITING" }
+      ];
+  return progress.map((item, index) => {
+    const status = String(item.status || "WAITING").toUpperCase();
+    const cls = status === "COMPLETED" ? "completed" : status === "IN_PROGRESS" ? "current" : "";
+    return `
+      <div class="step-rail ${cls}" style="display:block">
+        <div class="step-rail-top">
+          <span class="step-token">${escapeHtml(String(index + 1))}</span>
+          ${pill(status)}
+        </div>
+        <div class="step-title">${escapeHtml(item.label)}</div>
+      </div>
+    `;
+  }).join("");
+}
+
+function researchBriefOutputHtml() {
+  const detail = state.selectedResearchBrief;
+  if (!detail || !detail.brief) {
+    return `
+      <section class="panel empty-state">
+        <strong>No brief selected</strong>
+        <div class="meta">Create a brief or choose one from Recent Research Briefs.</div>
+      </section>
+    `;
+  }
+  const brief = detail.brief;
+  const observed = brief.observed_evidence || {};
+  const metrics = observed.market_metrics || {};
+  const derived = brief.derived_analysis || {};
+  const notProven = brief.not_proven || {};
+  const planning = brief.planning_questions || {};
+  const videos = Array.isArray(observed.videos) ? observed.videos : [];
+  const channels = Array.isArray(observed.channels) ? observed.channels : [];
+  const gaps = Array.isArray(notProven.gaps) ? notProven.gaps : [];
+  const forbidden = Array.isArray(notProven.script_forbidden_claims) ? notProven.script_forbidden_claims : [];
+  const questions = Array.isArray(planning.questions) ? planning.questions : [];
+  return `
+    <section class="panel">
+      <div class="workspace-block-header">
+        <div>
+          <h2>${escapeHtml(detail.project_name)}</h2>
+          <div class="row">${pill(brief.evidence_status)} ${pill(brief.script_readiness)}</div>
+        </div>
+        <div class="row">
+          <a class="action-link secondary" href="${escapeHtml(detail.download_markdown_url)}" download>Download Markdown</a>
+          <a class="action-link secondary" href="${escapeHtml(detail.download_json_url)}" download>Download JSON</a>
+        </div>
+      </div>
+      <div class="workspace-block">
+        <section class="summary-item"><h3>Selected Topic</h3><div>${escapeHtml(brief.selected_topic)}</div></section>
+        <section class="summary-item"><h3>Working Title</h3><div>${escapeHtml(brief.working_title)}</div></section>
+        <section class="summary-item"><h3>Audience</h3><div>${escapeHtml((brief.audience || {}).target_country || "")} / ${escapeHtml((brief.audience || {}).target_language || "")}</div></section>
+        <section class="summary-item">
+          <h3>Observed Evidence</h3>
+          <div class="meta">${escapeHtml(String(metrics.video_count || 0))} videos, ${escapeHtml(String(metrics.channel_count || 0))} channels, median ${escapeHtml(String(metrics.median_views_per_day ?? "NOT_AVAILABLE"))} views/day</div>
+          <div class="summary-grid" style="margin-top:10px">
+            <div><strong>Videos</strong><ul>${videos.map((item) => `<li><a href="${escapeHtml(item.url)}" rel="noreferrer">${escapeHtml(item.title)}</a></li>`).join("")}</ul></div>
+            <div><strong>Channels</strong><ul>${channels.map((item) => `<li><a href="${escapeHtml(item.channel_url)}" rel="noreferrer">${escapeHtml(item.channel_name)}</a></li>`).join("")}</ul></div>
+          </div>
+        </section>
+        <section class="summary-item"><h3>Derived Analysis</h3><p>${escapeHtml(derived.strongest_supported_content_angle || "")}</p><p class="meta">${escapeHtml(derived.why_topic_appears_usable_or_promising || "")}</p></section>
+        <section class="summary-item"><h3>Not Proven</h3><ul>${gaps.map((item) => `<li><strong>${escapeHtml(item.field)}</strong>: ${escapeHtml(item.reason)}</li>`).join("")}</ul><strong>Do not use in a factual script</strong><ul>${forbidden.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>
+        <section class="summary-item"><h3>Planning Questions</h3><ul>${questions.map((item) => `<li>${escapeHtml(item.question)}</li>`).join("")}</ul></section>
+        <section class="summary-item"><h3>Script Readiness</h3><div>${pill(brief.script_readiness)}</div></section>
+        <section class="summary-item"><h3>Recommended Next Use</h3><p>${escapeHtml(brief.recommended_next_use || "")}</p></section>
+      </div>
+    </section>
+  `;
+}
+
+function renderResearchBriefWorkspace() {
+  const draft = state.researchBriefDraft;
+  const projectName = document.getElementById("researchBriefProjectName");
+  const question = document.getElementById("researchBriefQuestion");
+  const market = document.getElementById("researchBriefMarket");
+  const language = document.getElementById("researchBriefLanguage");
+  const button = document.getElementById("createResearchBriefBtn");
+  if (projectName && projectName.value !== draft.projectName) projectName.value = draft.projectName;
+  if (question && question.value !== draft.researchQuestion) question.value = draft.researchQuestion;
+  if (market && market.value !== draft.targetMarket) market.value = draft.targetMarket;
+  if (language && language.value !== draft.outputLanguage) language.value = draft.outputLanguage;
+  if (button) button.disabled = state.researchBriefAction.busy;
+
+  const fileState = document.getElementById("researchBriefFileState");
+  if (fileState) {
+    fileState.textContent = draft.observationInput
+      ? `${draft.observationFileName || "Observation JSON"} ready`
+      : "No observation JSON selected.";
+  }
+  const progress = document.getElementById("researchBriefProgress");
+  if (progress) progress.innerHTML = researchBriefProgressHtml();
+  const feedback = document.getElementById("researchBriefFeedback");
+  if (feedback) {
+    const text = state.researchBriefError || state.researchBriefFeedback;
+    const kind = state.researchBriefError ? "ERROR" : state.researchBriefFeedback ? "COMPLETED" : "";
+    feedback.innerHTML = text ? `<div class="check"><strong>${escapeHtml(kind)}</strong><div class="meta">${escapeHtml(text)}</div></div>` : "";
+  }
+  const output = document.getElementById("researchBriefOutputPanel");
+  if (output) output.innerHTML = researchBriefOutputHtml();
+
+  const history = document.getElementById("researchBriefHistoryPanel");
+  if (!history) return;
+  if (state.isLoadingResearchBriefs) {
+    history.innerHTML = `<div class="meta">Loading recent Research Briefs...</div>`;
+    return;
+  }
+  if (!state.researchBriefProjects.length) {
+    history.innerHTML = `<div class="empty-state"><strong>No Research Brief projects yet</strong></div>`;
+    return;
+  }
+  history.innerHTML = state.researchBriefProjects.map((item) => `
+    <div class="card">
+      <div class="workspace-block-header">
+        <div>
+          <strong>${escapeHtml(item.project_name)}</strong>
+          <div class="meta">${escapeHtml(item.selected_topic || "Brief is still preparing")}</div>
+        </div>
+        ${pill(item.status)}
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button type="button" class="ghost" data-view-research-brief="${escapeHtml(item.public_id)}">View Brief</button>
+        ${item.download_markdown_url ? `<a class="action-link secondary" href="${escapeHtml(item.download_markdown_url)}" download>Download Markdown</a>` : ""}
+        ${item.download_json_url ? `<a class="action-link secondary" href="${escapeHtml(item.download_json_url)}" download>Download JSON</a>` : ""}
+      </div>
+    </div>
+  `).join("");
+}
+
 function render() {
   renderWorkspaceIntro();
   syncChannelSelector();
@@ -5407,6 +5671,7 @@ function render() {
   renderChannelState();
   renderActionState();
   renderOverviewWorkspace();
+  renderResearchBriefWorkspace();
   renderWorkflowProfilesWorkspace();
   renderProjectListState();
   renderProjectCreateState();
@@ -7008,6 +7273,105 @@ async function runResearchFoundationAction(button) {
   }
 }
 
+async function loadResearchBriefProjects() {
+  state.isLoadingResearchBriefs = true;
+  render();
+  try {
+    const data = await v2Api("research-briefs");
+    state.researchBriefProjects = Array.isArray(data.projects) ? data.projects : [];
+  } catch (error) {
+    state.researchBriefError = describeError(error, "Could not load recent Research Briefs.");
+  } finally {
+    state.isLoadingResearchBriefs = false;
+    render();
+  }
+}
+
+async function loadResearchBriefDetail(publicId) {
+  try {
+    state.researchBriefError = "";
+    state.selectedResearchBrief = await v2Api(`research-briefs/${encodeURIComponent(publicId)}`);
+    state.researchBriefProgress = Array.isArray(state.selectedResearchBrief.progress) ? state.selectedResearchBrief.progress : [];
+    render();
+  } catch (error) {
+    state.researchBriefError = describeError(error, "Could not load this Research Brief.");
+    render();
+  }
+}
+
+async function readResearchBriefObservationFile(file) {
+  state.researchBriefError = "";
+  if (!file) {
+    state.researchBriefDraft.observationInput = null;
+    state.researchBriefDraft.observationFileName = "";
+    render();
+    return;
+  }
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("Observation input must be a JSON object.");
+    }
+    state.researchBriefDraft.observationInput = parsed;
+    state.researchBriefDraft.observationFileName = file.name;
+  } catch (error) {
+    state.researchBriefDraft.observationInput = null;
+    state.researchBriefDraft.observationFileName = "";
+    state.researchBriefError = "The observation file must be valid JSON using the Research Brief input template.";
+  }
+  render();
+}
+
+async function createResearchBriefAction() {
+  if (state.researchBriefAction.busy) return;
+  const draft = state.researchBriefDraft;
+  state.researchBriefError = "";
+  state.researchBriefFeedback = "";
+  if (!draft.projectName.trim() || !draft.researchQuestion.trim() || !draft.targetMarket.trim() || !draft.outputLanguage.trim()) {
+    state.researchBriefError = "Complete the project name, research question, target market, and output language.";
+    render();
+    return;
+  }
+  if (!draft.observationInput) {
+    state.researchBriefError = "Select a valid observation JSON file before creating the brief.";
+    render();
+    return;
+  }
+  state.researchBriefAction = { busy: true };
+  state.researchBriefProgress = [
+    { label: "Preparing input", status: "IN_PROGRESS" },
+    { label: "Building Research Foundation", status: "WAITING" },
+    { label: "Compiling Research Brief", status: "WAITING" },
+    { label: "Completed", status: "WAITING" }
+  ];
+  render();
+  try {
+    const result = await v2Api("research-briefs", {
+      method: "POST",
+      body: JSON.stringify({
+        project_name: draft.projectName,
+        research_question: draft.researchQuestion,
+        target_market: draft.targetMarket,
+        output_language: draft.outputLanguage,
+        observation_input: draft.observationInput
+      })
+    });
+    state.selectedResearchBrief = result;
+    state.researchBriefProgress = Array.isArray(result.progress) ? result.progress : [];
+    state.researchBriefFeedback = "Research Brief completed.";
+    await loadResearchBriefProjects();
+  } catch (error) {
+    state.researchBriefProgress = state.researchBriefProgress.map((item) => (
+      item.status === "IN_PROGRESS" ? { ...item, status: "FAILED" } : item
+    ));
+    state.researchBriefError = describeError(error, "Research Brief creation stopped safely. Review the input and try again.");
+  } finally {
+    state.researchBriefAction = { busy: false };
+    render();
+  }
+}
+
 async function loadChannels() {
   state.isLoadingChannels = true;
   state.errorMessage = "";
@@ -7050,6 +7414,7 @@ async function loadChannels() {
 }
 
 function refreshStatus() {
+  loadResearchBriefProjects();
   loadChannels();
 }
 
@@ -7341,6 +7706,27 @@ document.getElementById("workflowWorkspace").addEventListener("input", (event) =
     rememberTranscriptDraftForProject(state.selectedChannelSlug, state.selectedProjectSlug, state.transcriptDraft);
   }
 });
+document.getElementById("researchWorkspace").addEventListener("input", (event) => {
+  if (event.target.id === "researchBriefProjectName") state.researchBriefDraft.projectName = event.target.value;
+  if (event.target.id === "researchBriefQuestion") state.researchBriefDraft.researchQuestion = event.target.value;
+  if (event.target.id === "researchBriefMarket") state.researchBriefDraft.targetMarket = event.target.value;
+  if (event.target.id === "researchBriefLanguage") state.researchBriefDraft.outputLanguage = event.target.value;
+});
+document.getElementById("researchWorkspace").addEventListener("change", (event) => {
+  if (event.target.id === "researchBriefObservationFile") {
+    readResearchBriefObservationFile(event.target.files && event.target.files[0] ? event.target.files[0] : null);
+  }
+});
+document.getElementById("researchWorkspace").addEventListener("click", (event) => {
+  if (event.target.id === "createResearchBriefBtn") {
+    createResearchBriefAction();
+    return;
+  }
+  const viewButton = event.target.closest("[data-view-research-brief]");
+  if (viewButton) {
+    loadResearchBriefDetail(viewButton.getAttribute("data-view-research-brief") || "");
+  }
+});
 document.getElementById("summaryPanel").addEventListener("click", (event) => {
   if (event.target.id === "recommendedActionBtn") {
     const action = recommendedNextAction();
@@ -7352,6 +7738,7 @@ document.getElementById("summaryPanel").addEventListener("click", (event) => {
   }
 });
 
+loadResearchBriefProjects();
 loadChannels();
 </script>
 </body>

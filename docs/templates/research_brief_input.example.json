@@ -1,0 +1,45 @@
+{
+  "opportunity_evidence": {
+    "summary": "Several supplied videos examine practical ways cities reduce summer heat, providing a bounded comparison set for a research brief.",
+    "median_views_per_day": 18.75
+  },
+  "demand_reference": {
+    "reference_id": "synthetic:urban_heat_observations",
+    "reference_type": "owner_observation"
+  },
+  "observed_videos": [
+    {
+      "title": "How Street Trees Change Summer Temperatures",
+      "url": "https://example.com/video/street-trees",
+      "channel_name": "Synthetic City Lab",
+      "views": 4200
+    },
+    {
+      "title": "Testing Cool Roof Materials",
+      "url": "https://example.com/video/cool-roofs",
+      "channel_name": "Synthetic Build Notes",
+      "views": 3100
+    },
+    {
+      "title": "Mapping Shade Across a Neighborhood",
+      "url": "https://example.com/video/shade-map",
+      "channel_name": "Synthetic City Lab",
+      "views": 2800
+    }
+  ],
+  "observed_channels": [
+    {
+      "channel_name": "Synthetic City Lab",
+      "channel_url": "https://example.com/channel/city-lab",
+      "subscriber_count": 12500,
+      "video_count": 84
+    },
+    {
+      "channel_name": "Synthetic Build Notes",
+      "channel_url": "https://example.com/channel/build-notes",
+      "subscriber_count": 6800,
+      "video_count": 51
+    }
+  ],
+  "notes": "Synthetic example only. It contains no provider data, credentials, or factual conclusion."
+}

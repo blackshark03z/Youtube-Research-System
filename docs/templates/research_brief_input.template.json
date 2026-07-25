@@ -1,0 +1,27 @@
+{
+  "opportunity_evidence": {
+    "summary": "Describe what makes this research opportunity worth examining based only on the observations below.",
+    "median_views_per_day": 0
+  },
+  "demand_reference": {
+    "reference_id": "Replace with a stable label for this observation set",
+    "reference_type": "owner_observation"
+  },
+  "observed_videos": [
+    {
+      "title": "Observed video title",
+      "url": "https://example.com/video/one",
+      "channel_name": "Observed Channel",
+      "views": 0
+    }
+  ],
+  "observed_channels": [
+    {
+      "channel_name": "Observed Channel",
+      "channel_url": "https://example.com/channel/observed",
+      "subscriber_count": null,
+      "video_count": null
+    }
+  ],
+  "notes": "Optional context. Notes are not treated as observed evidence."
+}
