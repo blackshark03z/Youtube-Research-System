@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "workflow_id": "research_brief_zero_provider",
+  "workflow_version": "1",
+  "display_name": "Research Brief (Zero Provider)",
+  "execution_mode": "LINEAR",
+  "entry_lifecycle_state": "RESEARCH_FOUNDATION_READY",
+  "terminal_lifecycle_state": "RESEARCH_BRIEF_READY",
+  "lifecycle_states": [
+    "RESEARCH_FOUNDATION_READY",
+    "RESEARCH_BRIEF_READY"
+  ],
+  "prompt_set": {
+    "status": "MISSING",
+    "version": null,
+    "bundle_available": false
+  },
+  "artifacts": [
+    {
+      "artifact_id": "research_foundation",
+      "display_name": "Research Foundation",
+      "relative_path": "research/research_foundation_v1/research_foundation.json",
+      "artifact_role": "INPUT",
+      "required": true,
+      "media_type": "application/json"
+    },
+    {
+      "artifact_id": "research_brief",
+      "display_name": "Evidence-Limited Research Brief",
+      "relative_path": "research/research_brief_v1/research_brief.json",
+      "artifact_role": "GENERATED",
+      "required": true,
+      "media_type": "application/json"
+    }
+  ],
+  "steps": [
+    {
+      "step_id": "compile_research_brief",
+      "order": 1,
+      "display_name": "Compile Research Brief",
+      "required_model": "NONE",
+      "input_artifact_ids": [
+        "research_foundation"
+      ],
+      "optional_input_artifact_ids": [],
+      "output_artifact_ids": [
+        "research_brief"
+      ],
+      "resulting_lifecycle_state": "RESEARCH_BRIEF_READY",
+      "constraints": [
+        {
+          "type": "ZERO_PROVIDER_BUDGET_REQUIRED"
+        },
+        {
+          "type": "STOP_AFTER_STAGE_REQUIRED"
+        },
+        {
+          "type": "PERSISTED_LINEAGE_ONLY"
+        },
+        {
+          "type": "EVIDENCE_LIMITED_OUTPUT"
+        }
+      ],
+      "prompt_source_ref": null
+    }
+  ]
+}

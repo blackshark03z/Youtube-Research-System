@@ -40,6 +40,18 @@
         }
       }
     },
+    "research_brief_zero_provider": {
+      "display_name": "Research Brief (Zero Provider)",
+      "default_version": "1",
+      "legacy_unpinned_version": "1",
+      "versions": {
+        "1": {
+          "status": "ACTIVE",
+          "definition_path": "research_brief_zero_provider/v1/workflow.json",
+          "definition_sha256": "6A6F54D773EAE0CA6D25C232A3650827EBC090B08A28D95D58D74CFB37F647C9"
+        }
+      }
+    },
     "historical_evidence_acquisition_gemini": {
       "display_name": "Historical Evidence Acquisition (Gemini Grounded Search)",
       "default_version": "1",
