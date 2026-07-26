@@ -1,5 +1,13 @@
 # Compatibility Status
 
+This document is a historical Research phase snapshot. Its Phase 6 statement
+that Learning System was `NOT_IMPLEMENTED` describes that release boundary, not
+the current Learning 0.1.0 repository. Current cross-system status is governed
+by the Studio Control
+[Release Compatibility Matrix](../../studio-control/RELEASE_COMPATIBILITY_MATRIX.md);
+the approved future data initiative is governed by the
+[Research and Learning Data Roadmap](../../studio-control/docs/RESEARCH_LEARNING_DATA_ROADMAP.md).
+
 ## Phase 6
 
 | Surface | Canonical status | Legacy status | Proof |

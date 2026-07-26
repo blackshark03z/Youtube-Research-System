@@ -4,6 +4,13 @@ Status: DRAFT - product and architecture scope only.
 
 This document defines the target Research System product boundary after the supported baseline. It does not change schemas, implementation, release compatibility, or the Production Package 1.0.0 contract.
 
+The cross-system
+[Research and Learning Data Roadmap](../../studio-control/docs/RESEARCH_LEARNING_DATA_ROADMAP.md)
+is authoritative for the approved future data initiative. This Research-only
+scope remains a supporting draft. Where the documents overlap, the cross-system
+roadmap owns final data acquisition, usage-zone, export, and repository
+boundaries.
+
 ## Product Goal
 
 Research System is a generic, multi-channel YouTube research and content workflow system. It should help an operator discover opportunities, evaluate topics, run a versioned content workflow, approve stable research outputs, and export a validated Production Package that downstream systems can consume.

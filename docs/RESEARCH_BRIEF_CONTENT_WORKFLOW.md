@@ -28,3 +28,20 @@ evidence is unavailable. It does not prove historical mechanisms from demand
 observations alone, does not bind a YouTube identity, and does not create
 scripts, jobs, or a Production Package before the evidence and review gates
 pass.
+
+## Approved Future Usage Zones
+
+The documentation-only
+[Research and Learning Data Roadmap](../../studio-control/docs/RESEARCH_LEARNING_DATA_ROADMAP.md)
+defines two future owner modes:
+
+- **Channel Continuation Research** combines authorized owned-channel data with
+  bounded public-market evidence.
+- **Market and Trend Discovery** evaluates public market, competitor, niche,
+  topic, keyword, and trend evidence.
+
+Neither mode is implemented by this documentation milestone. External ChatGPT
+analysis remains outside the tool and requires operator review before any
+bounded import. Both future modes must still enter this existing Research Brief
+and Content Workflow; neither may auto-approve a topic or alter Production
+Package 1.0.0.
