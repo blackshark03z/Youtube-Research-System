@@ -44,7 +44,7 @@
       "relative_path": "schemas/1.0.0/competitor_video_record.schema.json",
       "schema_name": "competitor_video_record",
       "schema_version": "1.0.0",
-      "sha256": "9909E4888E92DBE8D555B5CB211226E35E2B3F7AE66A38F35738D832BCB2E6AD"
+      "sha256": "9A1DC466FC8FDA5FAE9985B688635D8B54953BC6C234EFE94DEE54FAC0358DB4"
     },
     {
       "relative_path": "schemas/1.0.0/content_artifact_manifest.schema.json",

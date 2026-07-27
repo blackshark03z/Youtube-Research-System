@@ -195,6 +195,10 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
       "type": "string"
     },
+    "youtube_video_id": {
+      "pattern": "^[A-Za-z0-9_-]{11}$",
+      "type": "string"
+    },
     "utc_timestamp": {
       "format": "date-time",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$",
@@ -352,7 +356,7 @@
       ]
     },
     "video_id": {
-      "$ref": "#/$defs/stable_id"
+      "$ref": "#/$defs/youtube_video_id"
     },
     "workflow_version": {
       "$ref": "#/$defs/schema_version"

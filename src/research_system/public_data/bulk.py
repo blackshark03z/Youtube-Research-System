@@ -26,12 +26,16 @@ from .service import (
     _video_observation,
     iso,
 )
+from .youtube_identity import (
+    YOUTUBE_VIDEO_ID_RE,
+    validate_bulk_video_identity_state,
+)
 
 
 MAX_BULK_INPUT_BYTES = 1_000_000
 MAX_BULK_INPUT_ROWS = 500
 MAX_BULK_LINE_LENGTH = 2_000
-VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+VIDEO_ID_RE = YOUTUBE_VIDEO_ID_RE
 COMMON_CSV_HEADERS = {
     "url",
     "link",
@@ -550,6 +554,7 @@ class BulkPublicDataService:
             "completed_channel_ids": sorted(set(state.get("completed_channel_ids", []))),
             "evaluated_video_ids": sorted(state.get("evaluated_videos", {})),
             "resource_counts": dict(state["counters"]),
+            "per_channel_results": list(state.get("per_channel_results") or []),
             "official_request_count": state["official_request_count"],
             "retry_count": state["retry_count"],
             "quota_units": state["quota_units"],
@@ -572,6 +577,8 @@ class BulkPublicDataService:
         *,
         checkpoint: bool = True,
     ) -> None:
+        per_channel_results = self._per_channel_results(batch, state)
+        state["per_channel_results"] = per_channel_results
         now = iso(self.manager.clock())
         job.update({
             "phase": state["phase"],
@@ -581,6 +588,7 @@ class BulkPublicDataService:
             "retry_count": state["retry_count"],
             "pages": state["pages"],
             "resource_counts": dict(state["counters"]),
+            "per_channel_results": per_channel_results,
             "checkpoint_available": checkpoint,
             "resumable": checkpoint,
             "counter_history_complete": True,
@@ -638,6 +646,62 @@ class BulkPublicDataService:
             and not row.get("duplicate_of_row")
             and row.get("canonical_video_id")
         })
+
+    def _per_channel_results(
+        self,
+        batch: Mapping[str, Any],
+        state: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        confirmation = batch.get("confirmation") or {}
+        threshold_enabled = bool(confirmation.get("minimum_public_views_enabled"))
+        threshold = confirmation.get("minimum_public_views")
+        evaluated = state.get("evaluated_videos") or {}
+        explicit_owners = state.get("candidate_channel_ids") or {}
+        completed_channels = set(state.get("completed_channel_ids") or [])
+        results = []
+        for channel_id in self._channel_seed_ids(batch):
+            channel = (batch.get("resolved_channels") or {}).get(channel_id) or {}
+            channel_items = []
+            for video_id, item in evaluated.items():
+                owner_channel_id = str(
+                    explicit_owners.get(video_id)
+                    or (item.get("snippet") or {}).get("channelId")
+                    or ""
+                )
+                if owner_channel_id == channel_id:
+                    channel_items.append(item)
+            qualifying = 0
+            filtered = 0
+            unavailable = 0
+            deleted_private = 0
+            for item in channel_items:
+                if item.get("_unavailable"):
+                    unavailable += 1
+                    deleted_private += 1
+                    continue
+                view_count = _public_stat(item.get("statistics", {}), "viewCount")
+                if view_count is None:
+                    unavailable += 1
+                elif threshold_enabled and view_count <= threshold:
+                    filtered += 1
+                else:
+                    qualifying += 1
+            complete = channel_id in completed_channels
+            results.append({
+                "channel_title": str(
+                    (channel.get("snippet") or {}).get("title")
+                    or f"Channel {channel_id[-6:]}"
+                ),
+                "canonical_channel_id": channel_id,
+                "candidate_videos": len(channel_items),
+                "qualifying_videos": qualifying,
+                "filtered_below_threshold_videos": filtered,
+                "unavailable_view_counts": unavailable,
+                "deleted_private_unavailable": deleted_private,
+                "channel_phase": "COMPLETE" if complete else str(state.get("phase") or "UNAVAILABLE"),
+                "completion_state": "COMPLETED" if complete else "INCOMPLETE",
+            })
+        return results
 
     def _confirmed_settings(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         if str(payload.get("confirmation") or "") != CONFIRMATION_PHRASE:
@@ -711,6 +775,7 @@ class BulkPublicDataService:
             "completed_resource_ids": [],
             "completed_channel_ids": [],
             "candidate_video_ids": [],
+            "candidate_channel_ids": {},
             "video_relationships": {},
             "evaluated_videos": {},
             "playlist_rows": [],
@@ -736,6 +801,7 @@ class BulkPublicDataService:
             "retry_count": 0,
             "pages": 0,
             "resource_counts": dict(counters),
+            "per_channel_results": [],
             "started_at": iso(now),
             "updated_at": iso(now),
             "completed_at": None,
@@ -874,6 +940,7 @@ class BulkPublicDataService:
                 token = None
                 channel_count = 0
                 pages_for_channel = 0
+                candidate_channel_ids = dict(state.get("candidate_channel_ids") or {})
                 while pages_for_channel < confirmation["max_pages"] and (catalog_limit is None or channel_count < catalog_limit):
                     page_size = 50 if catalog_limit is None else min(50, catalog_limit - channel_count)
                     params: dict[str, Any] = {
@@ -893,6 +960,7 @@ class BulkPublicDataService:
                         relationships[video_id].add("CHANNEL_CATALOG_VIDEO")
                         if video_id not in candidate_ids:
                             candidate_ids.append(video_id)
+                        candidate_channel_ids[video_id] = channel_id
                         channel_count += 1
                         if catalog_limit is not None and channel_count >= catalog_limit:
                             break
@@ -902,6 +970,7 @@ class BulkPublicDataService:
                         "next_page_token": token,
                         "completed_page_marker": f"{channel_id}:{pages_for_channel}",
                         "candidate_video_ids": candidate_ids,
+                        "candidate_channel_ids": candidate_channel_ids,
                         "video_relationships": {key: sorted(value) for key, value in relationships.items()},
                     })
                     self._persist_collection(batch, job, state)
@@ -946,6 +1015,7 @@ class BulkPublicDataService:
                     item = batch["resolved_videos"].get(video_id)
                     evaluated[video_id] = dict(item) if item else {"id": video_id, "_unavailable": True}
             state["candidate_video_ids"] = sorted(set(candidate_ids))
+            state["candidate_channel_ids"] = dict(state.get("candidate_channel_ids") or {})
             state["video_relationships"] = {key: sorted(value) for key, value in relationships.items()}
             state["evaluated_videos"] = evaluated
             state["counters"]["candidate_videos_resolved"] = len(evaluated)
@@ -1100,6 +1170,7 @@ class BulkPublicDataService:
         job: dict[str, Any],
         state: dict[str, Any],
     ) -> dict[str, Any]:
+        validate_bulk_video_identity_state(batch, state)
         confirmation = batch["confirmation"]
         threshold = confirmation["minimum_public_views"]
         threshold_enabled = confirmation["minimum_public_views_enabled"]
@@ -1116,6 +1187,9 @@ class BulkPublicDataService:
         video_csv: list[dict[str, Any]] = []
         video_stats: list[dict[str, Any]] = []
         missing_rows = list(state.get("missing_rows") or [])
+        base_unavailable_resources = sum(
+            1 for row in missing_rows if row.get("status") == "UNAVAILABLE"
+        )
         direct_ids = set(self._direct_video_ids(batch))
         catalog_ids = set(state.get("candidate_video_ids") or [])
         relevant_channel_ids = set(self._channel_seed_ids(batch))
@@ -1151,14 +1225,15 @@ class BulkPublicDataService:
         evaluated = state.get("evaluated_videos") or {}
         threshold_outcome: dict[str, dict[str, Any]] = {}
         qualifying_ids: set[str] = set()
+        filtered_count = 0
+        unavailable_view_count = 0
         for video_id in sorted(set(evaluated) | direct_ids | catalog_ids):
             item = evaluated.get(video_id, {})
             relationship = sorted(relationships.get(video_id, {"CHANNEL_CATALOG_VIDEO"}))
             if item.get("_unavailable"):
                 outcome = "UNAVAILABLE"
                 view_count = None
-                state["counters"]["unavailable_resources"] += 1
-                state["counters"]["videos_with_unavailable_view_count"] += 1
+                unavailable_view_count += 1
                 missing_rows.append({
                     "resource_type": "video",
                     "resource_id": video_id,
@@ -1169,7 +1244,7 @@ class BulkPublicDataService:
                 view_count = _public_stat(item.get("statistics", {}), "viewCount")
                 if view_count is None:
                     outcome = "UNAVAILABLE"
-                    state["counters"]["videos_with_unavailable_view_count"] += 1
+                    unavailable_view_count += 1
                     missing_rows.append({
                         "resource_type": "video",
                         "resource_id": video_id,
@@ -1178,7 +1253,7 @@ class BulkPublicDataService:
                     })
                 elif threshold_enabled and view_count <= threshold:
                     outcome = "FILTERED_BELOW_PUBLIC_VIEW_THRESHOLD"
-                    state["counters"]["videos_filtered_below_view_threshold"] += 1
+                    filtered_count += 1
                 else:
                     outcome = "ELIGIBLE_BY_PUBLIC_VIEW_THRESHOLD"
                     qualifying_ids.add(video_id)
@@ -1207,6 +1282,11 @@ class BulkPublicDataService:
                 "relationships": relationship,
             }
         state["counters"]["qualifying_videos_collected"] = len(qualifying_ids)
+        state["counters"]["videos_filtered_below_view_threshold"] = filtered_count
+        state["counters"]["videos_with_unavailable_view_count"] = unavailable_view_count
+        state["counters"]["unavailable_resources"] = base_unavailable_resources + sum(
+            1 for item in evaluated.values() if item.get("_unavailable")
+        )
         state["counters"]["direct_videos_collected"] = len(qualifying_ids & direct_ids)
         state["counters"]["catalog_videos_collected"] = len(qualifying_ids & catalog_ids)
         state["counters"]["hidden_public_statistics"] = sum(
@@ -1358,6 +1438,14 @@ class BulkPublicDataService:
                 "system_label": "ELIGIBLE_BY_PUBLIC_VIEW_THRESHOLD",
                 "disclaimer": "The threshold is an inclusion filter and is not an automatic viral/outlier classification.",
             },
+            "collection_limits": {
+                "approved_channel_seed_count": len(self._channel_seed_ids(batch)),
+                "catalog_limit": confirmation["catalog_limit"],
+                "max_pages": confirmation["max_pages"],
+                "include_playlists": confirmation["include_playlists"],
+                "request_budget": confirmation["request_budget"],
+            },
+            "per_channel_results": self._per_channel_results(batch, state),
             "counters": dict(state["counters"]),
             "empty_qualifying_corpus": not qualifying_ids,
         }
@@ -1393,6 +1481,7 @@ class BulkPublicDataService:
             "checkpoint_available": False,
             "resumable": False,
             "resource_counts": dict(state["counters"]),
+            "per_channel_results": list(state.get("per_channel_results") or []),
             "result_dataset_id": manifest["dataset_id"],
             "failure_code": None,
             "failure_summary": "",
@@ -1418,8 +1507,126 @@ class BulkPublicDataService:
 
     def resume(self, job_id: str, *, client: Any | None = None) -> dict[str, Any]:
         job = next((item for item in self.manager.list_jobs() if item.get("job_id") == job_id), None)
-        if job is None or job.get("collection_type") != "BULK_PUBLIC_URL_SEED" or not job.get("resumable"):
+        if job is None or job.get("collection_type") != "BULK_PUBLIC_URL_SEED":
+            raise PublicDataError("PUBLIC_COLLECTION_NOT_RESUMABLE", "The bulk collection has no owner-resumable checkpoint.", 409)
+        if job.get("status") == "COMPLETED" and job.get("result_dataset_id"):
+            batch = self._read(str(job["batch_id"]))
+            return {
+                "batch": batch,
+                "job": job,
+                "dataset": self.manager.dataset_detail(str(job["result_dataset_id"])),
+            }
+        if job.get("phase") == "DATASET_PUBLICATION_FAILED":
+            return self.replay_publication(job_id)
+        if not job.get("resumable"):
             raise PublicDataError("PUBLIC_COLLECTION_NOT_RESUMABLE", "The bulk collection has no owner-resumable checkpoint.", 409)
         if not self.manager._checkpoint_path(job_id).exists():
             raise PublicDataError("BULK_COLLECTION_CHECKPOINT_INVALID", "The bulk collection checkpoint is unavailable.", 409)
         return self.collect(str(job["batch_id"]), client=client, resume_job=job)
+
+    def replay_publication(self, job_id: str) -> dict[str, Any]:
+        job = next((item for item in self.manager.list_jobs() if item.get("job_id") == job_id), None)
+        if job is None or job.get("collection_type") != "BULK_PUBLIC_URL_SEED":
+            raise PublicDataError("PUBLIC_COLLECTION_NOT_RESUMABLE", "The bulk collection job was not found.", 404)
+        if job.get("status") == "COMPLETED" and job.get("result_dataset_id"):
+            batch = self._read(str(job["batch_id"]))
+            return {
+                "batch": batch,
+                "job": job,
+                "dataset": self.manager.dataset_detail(str(job["result_dataset_id"])),
+            }
+        if job.get("phase") != "DATASET_PUBLICATION_FAILED" or not job.get("resumable"):
+            raise PublicDataError(
+                "BULK_PUBLICATION_REPLAY_NOT_AVAILABLE",
+                "Offline publication replay is available only after a dataset publication failure.",
+                409,
+            )
+        checkpoint_path = self.manager._checkpoint_path(job_id)
+        if not checkpoint_path.exists():
+            raise PublicDataError(
+                "BULK_COLLECTION_CHECKPOINT_INVALID",
+                "The bulk publication checkpoint is unavailable.",
+                409,
+            )
+        checkpoint = _json(checkpoint_path, {})
+        batch = self._read(str(job["batch_id"]))
+        state = dict(batch.get("collection_state") or {})
+        if (
+            checkpoint.get("job_id") != job_id
+            or checkpoint.get("batch_id") != batch.get("batch_id")
+            or checkpoint.get("phase") != "DATASET_PUBLICATION_FAILED"
+            or not checkpoint.get("resume_authorized")
+        ):
+            raise PublicDataError(
+                "BULK_COLLECTION_CHECKPOINT_INVALID",
+                "The bulk publication checkpoint identity or state is invalid.",
+                409,
+            )
+        expected_channels = set(self._channel_seed_ids(batch))
+        completed_channels = set(state.get("completed_channel_ids") or [])
+        candidate_ids = set(state.get("candidate_video_ids") or [])
+        candidate_ids.update(self._direct_video_ids(batch))
+        evaluated_ids = set((state.get("evaluated_videos") or {}).keys())
+        if expected_channels != completed_channels:
+            raise PublicDataError(
+                "BULK_PUBLICATION_REPLAY_INCOMPLETE",
+                "The checkpoint does not contain every confirmed channel result.",
+                409,
+            )
+        if candidate_ids != evaluated_ids:
+            raise PublicDataError(
+                "BULK_PUBLICATION_REPLAY_INCOMPLETE",
+                "The checkpoint does not contain every confirmed video evaluation.",
+                409,
+            )
+        for field in ("official_request_count", "quota_units", "retry_count", "pages"):
+            if int(checkpoint.get(field) or 0) != int(state.get(field) or 0):
+                raise PublicDataError(
+                    "BULK_COLLECTION_CHECKPOINT_INVALID",
+                    f"The checkpoint {field} does not match canonical collection state.",
+                    409,
+                )
+        try:
+            validate_bulk_video_identity_state(batch, state)
+        except ValueError as exc:
+            raise PublicDataError(
+                "BULK_EXTERNAL_VIDEO_ID_INVALID",
+                "The checkpoint contains a malformed external YouTube video identity.",
+                409,
+            ) from exc
+        try:
+            return self._publish_completed_batch(batch, job, state)
+        except Exception as exc:
+            state["phase"] = "DATASET_PUBLICATION_FAILED"
+            self._persist_collection(batch, job, state)
+            diagnostic_id = self.manager._write_diagnostic(
+                job_id=job["job_id"],
+                source_id=job["source_id"],
+                phase=state["phase"],
+                error=exc,
+                counters=state["counters"],
+                checkpoint_available=True,
+                resumable=True,
+            )
+            now = iso(self.manager.clock())
+            job.update({
+                "status": "PARTIAL",
+                "phase": state["phase"],
+                "updated_at": now,
+                "completed_at": now,
+                "checkpoint_available": True,
+                "resumable": True,
+                "failure_code": "PUBLIC_DATASET_PUBLICATION_FAILED",
+                "failure_summary": "Bulk dataset publication failed safely with no visible partial dataset.",
+                "diagnostic_id": diagnostic_id,
+            })
+            batch["status"] = "PARTIAL"
+            self._write(batch)
+            self.manager._write_job(job)
+            if isinstance(exc, PublicDataError):
+                raise
+            raise PublicDataError(
+                "PUBLIC_DATASET_PUBLICATION_FAILED",
+                f"Bulk dataset publication replay failed safely. Job {job['job_id']}; diagnostic {diagnostic_id}.",
+                502,
+            ) from exc

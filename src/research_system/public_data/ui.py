@@ -52,6 +52,11 @@ PUBLIC_DATA_PAGE = r"""<!doctype html>
     .empty { padding:16px; color:var(--muted); text-align:center; }
     .dataset-select { width:18px; min-height:18px; }
     .notice { border-left:3px solid var(--blue); padding:9px 11px; background:#f5f8ff; color:#344054; font-size:13px; line-height:1.45; }
+    .job-channel-list { display:grid; gap:12px; margin-top:14px; }
+    .job-channel-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap:10px; margin-top:10px; }
+    .job-channel-result { min-width:0; border-left:3px solid #b8c4d1; padding:10px 11px; background:#fff; }
+    .job-channel-result h3 { overflow-wrap:normal; word-break:normal; }
+    .job-channel-result .machine { display:block; max-width:100%; overflow-wrap:anywhere; word-break:break-word; }
     details { min-width:0; }
     summary { cursor:pointer; font-weight:700; }
     @media (max-width:760px) {
@@ -179,7 +184,15 @@ PUBLIC_DATA_PAGE = r"""<!doctype html>
       const data=await api("/api/v2/public-data/jobs"); const jobs=(data.jobs || []).slice().reverse();
       const shown = value => value === null || value === undefined || value === "" ? "Unavailable" : escapeHtml(value);
       const resources = value => value && Object.keys(value).length ? Object.entries(value).map(([key, item]) => `${escapeHtml(key)}: ${shown(item)}`).join(" | ") : "Unavailable";
-      byId("jobTable").innerHTML=jobs.length ? `<div class="table-wrap"><table><thead><tr><th>Status</th><th>Source</th><th>Phase</th><th>Requests</th><th>Pages/resources</th><th>Updated</th><th>Checkpoint</th><th>Action</th></tr></thead><tbody>${jobs.map(j=>`<tr><td>${pill(j.status)}</td><td>${escapeHtml(j.source_label)}</td><td>${shown(j.phase)}</td><td>${shown(j.official_request_count)} / ${shown(j.request_budget)}</td><td>${shown(j.pages)} / <span class="machine">${resources(j.resource_counts)}</span></td><td>${shown(j.updated_at || j.completed_at)}</td><td>${j.checkpoint_available ? `Yes (${j.resumable ? "resumable" : "not resumable"})` : "No"}<br><span class="meta">${j.counter_history_complete === false ? "Historical counters unavailable" : ""}</span></td><td>${j.status === "RUNNING" ? `<button class="secondary" data-cancel-job="${escapeHtml(j.job_id)}">Cancel</button>` : j.resumable ? `<button class="secondary" data-resume-job="${escapeHtml(j.job_id)}">Resume</button>` : "-"}<details style="margin-top:6px"><summary>Audit</summary><div class="meta" style="margin-top:6px">Failure: ${shown(j.failure_summary)}<br>Diagnostic: ${shown(j.diagnostic_id)}</div></details></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No collection jobs.</div>`;
+      const perChannel = job => {
+        const values=Array.isArray(job.per_channel_results) ? job.per_channel_results : [];
+        const datasetLink=job.result_dataset_id ? `<a href="#datasetsHeading">Dataset ${escapeHtml(job.result_dataset_id)}</a>` : "";
+        const body=values.length ? `<div class="job-channel-grid">${values.map(item=>`<div class="job-channel-result"><div class="split"><div><h3>${shown(item.channel_title)}</h3><span class="meta machine">${shown(item.canonical_channel_id)}</span></div>${pill(item.completion_state)}</div><div class="meta" style="margin-top:8px">Candidates: ${shown(item.candidate_videos)}<br>Qualified: ${shown(item.qualifying_videos)}<br>Filtered below threshold: ${shown(item.filtered_below_threshold_videos)}<br>View count unavailable: ${shown(item.unavailable_view_counts)}<br>Deleted/private/unavailable: ${shown(item.deleted_private_unavailable)}<br>Channel phase: ${shown(item.channel_phase)}</div></div>`).join("")}</div>` : `<div class="empty">Per-channel counters: Unavailable</div>`;
+        return `<article class="card"><div class="split"><div><h3>${shown(job.source_label)}</h3><div class="meta">Canonical per-channel collection results</div></div><div>${pill(job.status)}${datasetLink ? `<div class="meta" style="margin-top:7px">${datasetLink}</div>` : ""}</div></div>${body}</article>`;
+      };
+      const table=jobs.length ? `<div class="table-wrap"><table><thead><tr><th>Status</th><th>Source</th><th>Phase</th><th>Requests</th><th>Pages/resources</th><th>Updated</th><th>Checkpoint</th><th>Action</th></tr></thead><tbody>${jobs.map(j=>`<tr><td>${pill(j.status)}</td><td>${escapeHtml(j.source_label)}</td><td>${shown(j.phase)}</td><td>${shown(j.official_request_count)} / ${shown(j.request_budget)}</td><td>${shown(j.pages)} / <span class="machine">${resources(j.resource_counts)}</span></td><td>${shown(j.updated_at || j.completed_at)}</td><td>${j.checkpoint_available ? `Yes (${j.resumable ? "resumable" : "not resumable"})` : "No"}<br><span class="meta">${j.counter_history_complete === false ? "Historical counters unavailable" : ""}</span></td><td>${j.status === "RUNNING" ? `<button class="secondary" data-cancel-job="${escapeHtml(j.job_id)}">Cancel</button>` : j.resumable ? `<button class="secondary" data-resume-job="${escapeHtml(j.job_id)}">Resume</button>` : "-"}<details style="margin-top:6px"><summary>Audit</summary><div class="meta" style="margin-top:6px">Failure: ${shown(j.failure_summary)}<br>Diagnostic: ${shown(j.diagnostic_id)}</div></details></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">No collection jobs.</div>`;
+      const channelSections=jobs.filter(j=>j.collection_type === "BULK_PUBLIC_URL_SEED").map(perChannel).join("");
+      byId("jobTable").innerHTML=table+(channelSections ? `<div class="job-channel-list">${channelSections}</div>` : "");
     }
     async function loadDatasets() {
       const data=await api("/api/v2/public-data/datasets"); state.datasets=data.datasets || [];

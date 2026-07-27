@@ -472,6 +472,131 @@ def test_bulk_publication_failure_is_terminal_and_has_no_visible_dataset(
     assert service.list_datasets() == []
 
 
+def test_failed_publication_replays_offline_once_and_is_byte_idempotent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = manager(tmp_path)
+    leading_video_id = "-TlDl-C8l2o"
+    preview = service.bulk_preview({"input_text": CID, "input_format": "TEXT"})
+    service.bulk_resolve(
+        preview["batch_id"],
+        client=QueueClient({"channels": {"items": [channel_item(title="Deep Epoch")]}}),
+    )
+    collection = QueueClient({
+        "playlistItems": {
+            "items": [{"contentDetails": {"videoId": leading_video_id}}],
+        },
+        "videos": {
+            "items": [video_item(leading_video_id, "1001")],
+        },
+    })
+    import research_system.public_data.service as service_module
+
+    original_replace = service_module.os.replace
+
+    def fail_dataset_directory_replace(source, target):
+        if Path(source).is_dir():
+            raise OSError("synthetic publication failure")
+        return original_replace(source, target)
+
+    monkeypatch.setattr(service_module.os, "replace", fail_dataset_directory_replace)
+    with pytest.raises(PublicDataError, match="publication failed safely"):
+        service.bulk_collect(preview["batch_id"], confirmed_payload(), client=collection)
+    failed_job = service.list_jobs()[-1]
+    usage_before = service.connection_status()
+    assert failed_job["phase"] == "DATASET_PUBLICATION_FAILED"
+    assert failed_job["per_channel_results"][0]["candidate_videos"] == 1
+    assert service.list_datasets() == []
+
+    monkeypatch.setattr(service_module.os, "replace", original_replace)
+    no_provider = FailIfCalled()
+    result = service.resume(failed_job["job_id"], client=no_provider)
+    assert no_provider.calls == []
+    assert result["job"]["job_id"] == failed_job["job_id"]
+    assert result["job"]["status"] == "COMPLETED"
+    assert result["job"]["official_request_count"] == failed_job["official_request_count"]
+    assert result["job"]["quota_units"] == failed_job["quota_units"]
+    assert result["job"]["retry_count"] == failed_job["retry_count"]
+    assert result["job"]["request_budget"] == failed_job["request_budget"]
+    assert result["job"]["per_channel_results"] == [{
+        "channel_title": "Deep Epoch",
+        "canonical_channel_id": CID,
+        "candidate_videos": 1,
+        "qualifying_videos": 1,
+        "filtered_below_threshold_videos": 0,
+        "unavailable_view_counts": 0,
+        "deleted_private_unavailable": 0,
+        "channel_phase": "COMPLETE",
+        "completion_state": "COMPLETED",
+    }]
+    assert service.connection_status() == usage_before
+    assert len(service.list_datasets()) == 1
+    assert not service._checkpoint_path(failed_job["job_id"]).exists()
+
+    dataset_id = result["dataset"]["manifest"]["dataset_id"]
+    dataset_root = service.root / "datasets" / dataset_id.replace(":", "_")
+    before = {
+        path.name: (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in dataset_root.iterdir()
+        if path.is_file()
+    }
+    job_bytes = service.jobs_path.read_bytes()
+    batch_path = service.root / "bulk_batches" / f"{preview['batch_id']}.json"
+    batch_bytes = batch_path.read_bytes()
+    retry = service.replay_bulk_publication(failed_job["job_id"])
+    after = {
+        path.name: (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in dataset_root.iterdir()
+        if path.is_file()
+    }
+    assert retry["dataset"]["manifest"]["dataset_id"] == dataset_id
+    assert after == before
+    assert service.jobs_path.read_bytes() == job_bytes
+    assert batch_path.read_bytes() == batch_bytes
+    assert service.connection_status() == usage_before
+
+
+def test_offline_replay_rejects_malformed_checkpoint_video_without_publication(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = manager(tmp_path)
+    resolved, _ = resolve_direct(service)
+    import research_system.public_data.service as service_module
+
+    original_replace = service_module.os.replace
+
+    def fail_dataset_directory_replace(source, target):
+        if Path(source).is_dir():
+            raise OSError("synthetic publication failure")
+        return original_replace(source, target)
+
+    monkeypatch.setattr(service_module.os, "replace", fail_dataset_directory_replace)
+    with pytest.raises(PublicDataError):
+        service.bulk_collect(resolved["batch_id"], confirmed_payload(), client=FailIfCalled())
+    job = service.list_jobs()[-1]
+    batch_path = service.root / "bulk_batches" / f"{resolved['batch_id']}.json"
+    batch = json.loads(batch_path.read_text(encoding="utf-8"))
+    item = batch["collection_state"]["evaluated_videos"].pop(VID)
+    item["id"] = "bad.idvalue"
+    batch["collection_state"]["evaluated_videos"]["bad.idvalue"] = item
+    batch["collection_state"]["candidate_video_ids"] = ["bad.idvalue"]
+    batch["collection_state"]["completed_resource_ids"] = ["bad.idvalue"]
+    batch["collection_state"]["video_relationships"] = {
+        "bad.idvalue": ["DIRECT_VIDEO_SEED"],
+    }
+    batch["resolved_videos"]["bad.idvalue"] = batch["resolved_videos"].pop(VID)
+    batch["resolved_videos"]["bad.idvalue"]["id"] = "bad.idvalue"
+    batch["rows"][0]["canonical_video_id"] = "bad.idvalue"
+    batch_path.write_text(json.dumps(batch), encoding="utf-8")
+    monkeypatch.setattr(service_module.os, "replace", original_replace)
+    with pytest.raises(PublicDataError) as error:
+        service.replay_bulk_publication(job["job_id"])
+    assert error.value.code == "BULK_EXTERNAL_VIDEO_ID_INVALID"
+    assert service.list_datasets() == []
+
+
 def test_bulk_dataset_export_contains_seed_lineage_threshold_guide_and_valid_zip(tmp_path: Path) -> None:
     service = manager(tmp_path)
     resolved, _ = resolve_direct(service, views="1001")
@@ -598,3 +723,23 @@ def test_bulk_ui_uses_canonical_title_handle_safe_escaping_and_fallback() -> Non
         assert marker in PUBLIC_DATA_PAGE
     assert "${details.title}" not in PUBLIC_DATA_PAGE
     assert "${details.officialHandle}" not in PUBLIC_DATA_PAGE
+
+
+def test_bulk_job_ui_renders_canonical_per_channel_results_and_historical_fallback() -> None:
+    for marker in (
+        "Array.isArray(job.per_channel_results)",
+        "Canonical per-channel collection results",
+        "Candidates:",
+        "Qualified:",
+        "Filtered below threshold:",
+        "View count unavailable:",
+        "Deleted/private/unavailable:",
+        "Channel phase:",
+        "Per-channel counters: Unavailable",
+        "job.result_dataset_id",
+        "job-channel-grid",
+    ):
+        assert marker in PUBLIC_DATA_PAGE
+    assert "candidate_videos: 23" not in PUBLIC_DATA_PAGE
+    assert "qualifying_videos: 94" not in PUBLIC_DATA_PAGE
+    assert "D:\\Youtube" not in PUBLIC_DATA_PAGE

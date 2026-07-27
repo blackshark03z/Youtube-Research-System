@@ -1,6 +1,6 @@
 # Public Research Data Manager
 
-Status: `IMPLEMENTED_OFFLINE_AWAITING_LIVE_SMOKE`
+Status: `COMPLETE`
 
 The Public Data workspace at `http://127.0.0.1:8766/public-data` manages
 owner-triggered public YouTube observations for Research System.
@@ -93,5 +93,33 @@ the analysis guide records owner-seed lineage, direct-versus-catalog semantics,
 the confirmed absolute view threshold, and the rule that external ChatGPT
 outputs are not canonical source evidence.
 
-Milestone 3 remains pending until one owner-approved public source completes a
-bounded live collection and export smoke.
+## Milestone 3 Operational Acceptance
+
+Milestone 3 is complete. On 2026-07-27, one owner-authorized four-channel Bulk
+URL Import completed with a latest-100 candidate boundary, playlists disabled,
+strict public `viewCount > 1000`, and a hard request budget of 20.
+
+- The live acquisition consumed 9 official requests, 9 estimated quota units,
+  0 retries, and 5 pages.
+- The durable checkpoint contained 4 completed channels and 185 candidate-video
+  outcomes. Offline publication replay made 0 additional requests.
+- The immutable PUBLIC dataset
+  `public_dataset:611d48bc7b06125b9a6e` contains 4 channels, 119 qualifying full
+  video records, 119 matching statistics snapshots, and aggregate audit
+  coverage for 66 below-threshold candidates.
+- No filtered candidate appears in the full video tables. Unavailable view
+  counts, deleted/private resources, and duplicate resources were all 0.
+- Canonical per-channel results are visible in Collection Jobs: Kokishin
+  23/4/19/0, Deep Epoch 31/11/20/0, Venn Stories 31/10/21/0, and
+  `UCXwOVioPSL6T3mBvcGFuOYg` 100/94/6/0 for
+  candidate/qualifying/filtered/unavailable.
+- The Market Research Data Pack
+  `public_export:51742e4b1828677b4734` passed manifest, descriptor, checksum,
+  duplicate-path, unsafe-path, credential, and absolute-path validation.
+- Dataset content SHA-256:
+  `EB84F8717E93766E8EAFAE7DA257043E2E56A108EF817B51BC982EF9E3171EE4`.
+- Export ZIP SHA-256:
+  `c2bc7b7f1a9cf36f0e6ddac5f3c4b772a697da4ce7e4d75932f8670a9539c861`.
+
+This acceptance closes only Milestone 3. It does not implement combined
+analysis, dual-mode owner flow, topic approval, or full operational acceptance.

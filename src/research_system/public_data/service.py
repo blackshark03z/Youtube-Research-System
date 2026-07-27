@@ -24,6 +24,12 @@ from ..shared.storage.atomic import atomic_write_bytes, atomic_write_json, sha25
 from ..shared.validation.policies import validate_instance
 from .credential_store import CredentialStore, CredentialStoreError, WindowsCredentialStore
 from .contracts import CONTRACT_VERSION, SharedContractRegistry
+from .youtube_identity import (
+    is_youtube_video_id,
+    validate_external_video_id_files,
+    validate_external_video_id_tables,
+    validate_youtube_video_id,
+)
 
 
 PUBLIC_SOURCE_MODES = {"CHANNEL", "MARKET_QUERY"}
@@ -123,7 +129,7 @@ def _video_observation(
     snippet = item.get("snippet") if isinstance(item.get("snippet"), Mapping) else {}
     statistics = item.get("statistics") if isinstance(item.get("statistics"), Mapping) else {}
     details = item.get("contentDetails") if isinstance(item.get("contentDetails"), Mapping) else {}
-    video_id = str(item.get("id") or "")
+    video_id = validate_youtube_video_id(str(item.get("id") or ""))
     channel_id = str(snippet.get("channelId") or fallback_channel_id or "")
     title = str(snippet.get("title") or "")
     published_at = str(snippet.get("publishedAt") or "")
@@ -836,6 +842,7 @@ class PublicDataManager:
         if target.exists():
             raise PublicDataError("PUBLIC_DATASET_ID_COLLISION", "A public dataset with this identity already exists.", 409)
         created = collected_at
+        validate_external_video_id_tables(tables, coverage)
         files: dict[str, bytes] = {name: _csv_bytes(fields, rows) for name, (fields, rows) in tables.items()}
         rows_by_table = {name: list(rows) for name, (_, rows) in tables.items()}
         dates = sorted({str(row.get("published_at"))[:10] for rows in rows_by_table.values() for row in rows if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", str(row.get("published_at") or ""))})
@@ -948,7 +955,11 @@ class PublicDataManager:
                 break
             seen_tokens.add(token)
         playlist_items = playlist_items[:max_results]
-        video_ids = list(dict.fromkeys(str(item.get("contentDetails", {}).get("videoId", "")) for item in playlist_items if item.get("contentDetails", {}).get("videoId")))[:max_results]
+        video_ids = list(dict.fromkeys(
+            str(item.get("contentDetails", {}).get("videoId", ""))
+            for item in playlist_items
+            if is_youtube_video_id(item.get("contentDetails", {}).get("videoId"))
+        ))[:max_results]
         videos_payload: list[dict[str, Any]] = []
         for index in range(0, len(video_ids), 50):
             try:
@@ -1019,6 +1030,8 @@ class PublicDataManager:
         for item in [*playlist_items, *playlist_memberships]:
             playlist_id = str(item.get("snippet", {}).get("playlistId") or uploads)
             video_id = str(item.get("contentDetails", {}).get("videoId") or "")
+            if not is_youtube_video_id(video_id):
+                continue
             position = _safe_int(item.get("snippet", {}).get("position"))
             key = (playlist_id, video_id, position)
             if not video_id or key in membership_keys:
@@ -1059,7 +1072,11 @@ class PublicDataManager:
                 break
             seen_tokens.add(token)
         results = results[:max_results]
-        video_ids = [str(item.get("id", {}).get("videoId", "")) for item in results if item.get("id", {}).get("videoId")]
+        video_ids = [
+            str(item.get("id", {}).get("videoId", ""))
+            for item in results
+            if is_youtube_video_id(item.get("id", {}).get("videoId"))
+        ]
         videos: list[dict[str, Any]] = []
         try:
             if video_ids:
@@ -1357,6 +1374,11 @@ class PublicDataManager:
 
         return BulkPublicDataService(self).detail(batch_id)
 
+    def replay_bulk_publication(self, job_id: str) -> dict[str, Any]:
+        from .bulk import BulkPublicDataService
+
+        return BulkPublicDataService(self).replay_publication(job_id)
+
     def resume(self, job_id: str, *, client: Any | None = None) -> dict[str, Any]:
         job = next((item for item in self.list_jobs() if item.get("job_id") == job_id), None)
         if job is not None and job.get("collection_type") == "BULK_PUBLIC_URL_SEED":
@@ -1389,6 +1411,7 @@ class PublicDataManager:
         created = iso(self.clock())
         files: dict[str, bytes] = {}
         bulk_thresholds: list[dict[str, Any]] = []
+        bulk_limits: list[dict[str, Any]] = []
         owner_seeded = False
         for detail in details:
             dataset_id = detail["manifest"]["dataset_id"]
@@ -1399,6 +1422,8 @@ class PublicDataManager:
                 technical = _json(dataset_root / "collection_technical.json", {})
                 if isinstance(technical.get("threshold"), Mapping):
                     bulk_thresholds.append(dict(technical["threshold"]))
+                if isinstance(technical.get("collection_limits"), Mapping):
+                    bulk_limits.append(dict(technical["collection_limits"]))
             for name in detail["files"]:
                 if name == "checksums.sha256":
                     continue
@@ -1417,14 +1442,26 @@ class PublicDataManager:
             "- Direct-video and channel-catalog lineage remain distinguishable.\n"
             if owner_seeded else ""
         )
+        boundary_lines = []
+        for limits in bulk_limits:
+            if limits.get("catalog_limit") == "100":
+                boundary_lines.append("- Each approved channel was bounded to its latest 100 upload candidates.")
+            if limits.get("approved_channel_seed_count") is not None:
+                boundary_lines.append(
+                    f"- The collection used {limits.get('approved_channel_seed_count')} owner-supplied public channel seeds."
+                )
+            if limits.get("include_playlists") is False:
+                boundary_lines.append("- Public playlist expansion was disabled.")
         guide_text = (
             "# Research Public Data Pack\n\n"
             "Values are timestamped public observations collected through the official YouTube Data API.\n"
             f"{seeded_line}"
             "- Hidden or missing public statistics are not zero.\n"
             "- No private competitor analytics are included.\n"
+            "- No transcripts or media are included.\n"
             "- No analysis, scoring, outlier classification, or recommendation was performed.\n"
             + ("\n".join(threshold_lines) + "\n" if threshold_lines else "")
+            + ("\n".join(dict.fromkeys(boundary_lines)) + "\n" if boundary_lines else "")
             + "- Passing an absolute public-view threshold does not prove that a video is viral or an outlier.\n"
             "- External analysis should consider publication age, channel scale, format, and peer-video distribution.\n"
             "- External ChatGPT outputs are analysis or generated content, not canonical source evidence.\n"
@@ -1434,6 +1471,7 @@ class PublicDataManager:
         files["README.md"] = b"Research public observations only. No private analytics or media are included.\n"
         checks = "\n".join(f"{hashlib.sha256(files[name]).hexdigest()}  {name}" for name in sorted(files)) + "\n"
         files["checksums.sha256"] = checks.encode("utf-8")
+        validate_external_video_id_files(files)
         _assert_export_safe(files)
         role_map = {"README.md":"README","AI_ANALYSIS_GUIDE.md":"ANALYSIS_GUIDE","data_dictionary.csv":"DATA_DICTIONARY","coverage_report.json":"COVERAGE_REPORT","checksums.sha256":"CHECKSUMS","channels.csv":"CHANNEL_INDEX","videos.csv":"VIDEO_INDEX","missing_data.csv":"MISSING_DATA_REPORT","input_seeds.csv":"DATA","input_errors.csv":"MISSING_DATA_REPORT","channel_statistics_snapshots.csv":"DATA","video_statistics_snapshots.csv":"DATA"}
         manifests = [detail["manifest"] for detail in details]
