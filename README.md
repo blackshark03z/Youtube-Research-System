@@ -19,12 +19,11 @@ Duration or word count alone cannot pass high-depth validation. YouTube Auto is 
 
 ## Public Research Data
 
-The bounded Public Research Data Manager is implemented offline and awaits
-owner configuration of a Research-owned YouTube Data API key plus a bounded
-live smoke. Open `http://127.0.0.1:8766/public-data` to configure the secure
-connection, register a public channel or market query, explicitly collect an
-immutable public snapshot, inspect coverage, and export a Market Research Data
-Pack.
+The bounded Public Research Data Manager is implemented offline with a
+Research-owned YouTube Data API connection and awaits a successful bounded live
+smoke. Open `http://127.0.0.1:8766/public-data` to manage the secure connection,
+register a public channel or market query, explicitly collect an immutable
+public snapshot, inspect coverage, and export a Market Research Data Pack.
 
 See [Public Research Data Manager](docs/PUBLIC_RESEARCH_DATA_MANAGER.md) and the
 [Research and Learning Data Roadmap](../studio-control/docs/RESEARCH_LEARNING_DATA_ROADMAP.md).

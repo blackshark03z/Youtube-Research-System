@@ -14,7 +14,7 @@ import pytest
 
 from research_system.content_development.legacy import ui_server
 from research_system.public_data import MemoryCredentialStore, PublicDataError, PublicDataManager
-from research_system.public_data.service import PUBLIC_API, normalize_channel_reference
+from research_system.public_data.service import PUBLIC_API, iso, normalize_channel_reference
 from research_system.public_data.ui import PUBLIC_DATA_PAGE
 
 
@@ -271,6 +271,131 @@ def test_bounded_retry_performs_at_most_one_retry(tmp_path: Path) -> None:
     assert result["job"]["official_request_count"] == 2 and result["job"]["retry_count"] == 1
 
 
+def test_request_failure_persists_terminal_state_and_diagnostic(tmp_path: Path) -> None:
+    service = manager(tmp_path)
+    source = query_source(service)
+    with pytest.raises(PublicDataError, match="public collection failed safely"):
+        service.collect(
+            source["source_id"],
+            client=QueueClient({"search": RuntimeError("raw provider response must not persist")}),
+            request_budget=5,
+            max_pages=1,
+            max_results=1,
+        )
+    job = service.list_jobs()[-1]
+    assert job["status"] == "PARTIAL"
+    assert job["status"] != "RUNNING"
+    assert job["official_request_count"] == 1
+    assert job["diagnostic_id"]
+    diagnostic = json.loads((service.root / "diagnostics" / f"{job['diagnostic_id'].replace(':', '_')}.json").read_text(encoding="utf-8"))
+    assert "raw provider response" not in json.dumps(job)
+    assert "raw provider response" not in json.dumps(diagnostic)
+    assert service.list_datasets() == []
+
+
+def test_pagination_failure_persists_cursor_and_checkpoint(tmp_path: Path) -> None:
+    client = QueueClient({"search": [{"items": [search_item("video", VID)], "nextPageToken": "NEXT"}, RuntimeError("page failed")]})
+    service = manager(tmp_path)
+    source = query_source(service)
+    with pytest.raises(PublicDataError):
+        service.collect(source["source_id"], client=client, request_budget=5, max_pages=5, max_results=2)
+    job = service.list_jobs()[-1]
+    checkpoint = json.loads((service.root / "checkpoints" / f"{job['job_id']}.json").read_text(encoding="utf-8"))
+    assert job["status"] == "PARTIAL" and job["resumable"] is True
+    assert checkpoint["next_page_token"] == "NEXT"
+    assert VID in checkpoint["completed_resource_ids"]
+    assert checkpoint["request_budget_remaining"] == 3
+
+
+def test_retry_exhaustion_persists_retry_count_and_safe_failure(tmp_path: Path) -> None:
+    class Retryable(RuntimeError):
+        retryable = True
+
+    service = manager(tmp_path)
+    source = query_source(service)
+    with pytest.raises(PublicDataError):
+        service.collect(source["source_id"], client=QueueClient({"search": Retryable("secret response")}), request_budget=2, max_pages=1, max_results=1)
+    job = service.list_jobs()[-1]
+    assert job["official_request_count"] == 2
+    assert job["retry_count"] == 1
+    assert job["diagnostic_id"]
+    assert "secret response" not in json.dumps(job)
+
+
+def test_startup_reconciles_stale_running_job_without_fabricating_counts(tmp_path: Path) -> None:
+    first = manager(tmp_path)
+    source = query_source(first)
+    first._write_job({
+        "job_id": "run_public_collection_stale",
+        "source_id": source["source_id"],
+        "source_label": source["label"],
+        "source_mode": "MARKET_QUERY",
+        "status": "RUNNING",
+        "phase": "REQUESTING",
+        "request_budget": 5,
+        "max_pages": 1,
+        "max_results": 1,
+        "official_request_count": 0,
+        "retry_count": 0,
+        "pages": 0,
+        "resource_counts": {},
+        "started_at": iso(NOW),
+        "updated_at": iso(NOW),
+        "completed_at": None,
+        "checkpoint_available": False,
+        "resumable": False,
+        "counter_history_complete": True,
+        "result_dataset_id": None,
+    })
+    restarted = PublicDataManager(tmp_path, credential_store=MemoryCredentialStore("test-key"), clock=lambda: NOW)
+    job = restarted.list_jobs()[-1]
+    assert job["status"] == "INTERRUPTED"
+    assert job["resumable"] is False
+    assert job["counter_history_complete"] is False
+    assert job["official_request_count"] is None
+    assert job["resource_counts"]["videos"] is None
+    assert job["failure_code"] == "PUBLIC_JOB_INTERRUPTED"
+    assert job["diagnostic_id"]
+    assert any(item["event"] == "STALE_RUNNING_RECONCILED" for item in job["audit_history"])
+
+
+def test_startup_reconciles_stale_job_with_checkpoint_as_resumable(tmp_path: Path) -> None:
+    first = manager(tmp_path)
+    source = query_source(first)
+    job = {
+        "job_id": "run_public_collection_checkpointed",
+        "source_id": source["source_id"],
+        "source_label": source["label"],
+        "source_mode": "MARKET_QUERY",
+        "status": "RUNNING",
+        "phase": "REQUESTING",
+        "request_budget": 5,
+        "max_pages": 1,
+        "max_results": 1,
+        "started_at": iso(NOW),
+        "updated_at": iso(NOW),
+        "completed_at": None,
+        "result_dataset_id": None,
+    }
+    first._write_job(job)
+    first._write_checkpoint(job=job, progress={
+        "phase": "SEARCH_PAGE",
+        "official_request_count": 1,
+        "retry_count": 0,
+        "pages": 1,
+        "resource_counts": {"search_results": 1},
+        "completed_resource_ids": [VID],
+        "request_budget_remaining": 4,
+        "snapshot_timestamp": iso(NOW),
+    })
+    restarted = PublicDataManager(tmp_path, credential_store=MemoryCredentialStore("test-key"), clock=lambda: NOW)
+    reconciled = restarted.list_jobs()[-1]
+    assert reconciled["status"] == "INTERRUPTED"
+    assert reconciled["checkpoint_available"] is True
+    assert reconciled["resumable"] is True
+    assert reconciled["counter_history_complete"] is False
+
+
 def test_repeated_page_token_cannot_loop_forever(tmp_path: Path) -> None:
     client = QueueClient({"search": [{"items": [], "nextPageToken": "SAME"}, {"items": [], "nextPageToken": "SAME"}]})
     service = manager(tmp_path); source = query_source(service)
@@ -281,10 +406,39 @@ def test_repeated_page_token_cannot_loop_forever(tmp_path: Path) -> None:
 
 def test_owner_resume_creates_new_job_and_parent_snapshot(tmp_path: Path) -> None:
     service = manager(tmp_path); source = query_source(service)
-    first = service.collect(source["source_id"], client=QueueClient({"search": {"items": [search_item("video", VID)]}}), request_budget=1, max_pages=1, max_results=1)
+    first = service.collect(
+        source["source_id"],
+        client=QueueClient({
+            "search": {"items": [search_item("playlist", "PL_RESULT")]},
+            "channels": {"items": []},
+            "playlists": {"items": []},
+        }),
+        request_budget=4,
+        max_pages=1,
+        max_results=1,
+    )
+    usage_before_resume = service.connection_status()["request_count"]
     second = service.resume(first["job"]["job_id"], client=QueueClient({"search": {"items": []}}))
     assert second["job"]["job_id"] != first["job"]["job_id"]
     assert second["dataset"]["manifest"]["parent_dataset_id"] == first["dataset"]["manifest"]["dataset_id"]
+    assert second["job"]["official_request_count"] == 4
+    assert service.connection_status()["request_count"] - usage_before_resume == 1
+
+
+def test_resume_cannot_exceed_original_request_budget(tmp_path: Path) -> None:
+    service = manager(tmp_path)
+    source = query_source(service)
+    first = service.collect(
+        source["source_id"],
+        client=QueueClient({"search": {"items": [search_item("video", VID)]}}),
+        request_budget=1,
+        max_pages=1,
+        max_results=1,
+    )
+    client = QueueClient({"search": {"items": []}})
+    with pytest.raises(PublicDataError, match="no remaining capacity"):
+        service.resume(first["job"]["job_id"], client=client)
+    assert client.calls == []
 
 
 def test_local_cancellation_transitions_running_job_without_infinite_wait(tmp_path: Path) -> None:
@@ -313,15 +467,19 @@ def test_atomic_failure_leaves_prior_snapshot_unchanged(tmp_path: Path, monkeypa
             raise OSError("publication blocked")
         return original(src, dst)
     monkeypatch.setattr(module.os, "replace", fail_directory_replace)
-    with pytest.raises(OSError):
+    with pytest.raises(PublicDataError, match="publication failed safely"):
         service.collect(source["source_id"], client=complete_channel_client(), request_budget=10, max_pages=1, max_results=2)
     after = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in first_dir.iterdir()}
     assert after == before
     assert len(service.list_datasets()) == 1
+    failed = service.list_jobs()[-1]
+    assert failed["status"] == "PARTIAL"
+    assert failed["resumable"] is True
+    assert failed["diagnostic_id"]
 
 
 def test_separate_snapshots_are_immutable_even_when_values_match(tmp_path: Path) -> None:
-    times = iter([NOW] * 20)
+    times = iter([NOW] * 100)
     service = manager(tmp_path, clock=lambda: next(times)); source = channel_source(service)
     first = service.collect(source["source_id"], client=complete_channel_client(), request_budget=10, max_pages=1, max_results=2)
     second = service.collect(source["source_id"], client=complete_channel_client(), request_budget=10, max_pages=1, max_results=2)
@@ -368,7 +526,7 @@ def test_private_competitor_metrics_are_not_collected_or_exported(tmp_path: Path
 
 
 def test_ui_contains_secure_connection_registry_jobs_coverage_and_export() -> None:
-    for marker in ('type="password"', "Research Sources", "New Collection", "Collection Jobs", "View coverage", "Export selected", "data-cancel-job", "data-resume-job"):
+    for marker in ('type="password"', "Research Sources", "New Collection", "Collection Jobs", "View coverage", "Export selected", "data-cancel-job", "data-resume-job", "Historical counters unavailable", "Diagnostic:", "Checkpoint"):
         assert marker in PUBLIC_DATA_PAGE
     assert "apiKey" in PUBLIC_DATA_PAGE and "input.value=\"\"" in PUBLIC_DATA_PAGE
     assert "api_key" not in ui_server.HTML_PAGE

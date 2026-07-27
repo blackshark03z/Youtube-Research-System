@@ -241,30 +241,74 @@ def normalize_channel_reference(value: str) -> tuple[str, str]:
 
 
 class _BoundedClient:
-    def __init__(self, client: Any, budget: int, cancel_check: Callable[[], bool] | None = None):
+    def __init__(
+        self,
+        client: Any,
+        budget: int,
+        cancel_check: Callable[[], bool] | None = None,
+        progress_callback: Callable[..., None] | None = None,
+        request_offset: int = 0,
+        retry_offset: int = 0,
+        quota_offset: int = 0,
+    ):
         self.client = client
         self.budget = budget
         self.cancel_check = cancel_check or (lambda: False)
-        self.requests = 0
-        self.retries = 0
+        self.progress_callback = progress_callback
+        self._request_offset = request_offset
+        self._retry_offset = retry_offset
+        self._quota_offset = quota_offset
+        self._request_attempts = 0
+        self.requests = request_offset
+        self.retries = retry_offset
         self.pages = 0
-        self.quota_units = 0
+        self.quota_units = quota_offset
 
     def get(self, resource: str, **params: Any) -> dict[str, Any]:
         if self.cancel_check():
             raise CollectionCancelled("Collection was cancelled by the owner.")
-        if self.requests >= self.budget:
+        if self._request_attempts >= self.budget:
             raise BudgetExhausted("The owner request budget was reached.")
         for attempt in range(2):
-            if self.requests >= self.budget:
+            if self._request_attempts >= self.budget:
                 raise BudgetExhausted("The owner request budget was reached.")
+            self._request_attempts += 1
             self.requests += 1
             self.quota_units += 100 if resource == "search" else 1
             try:
-                return self.client.get(resource, **params)
+                response = self.client.get(resource, **params)
+                if self.progress_callback:
+                    self.progress_callback(
+                        resource,
+                        params,
+                        response,
+                        self,
+                        request_succeeded=True,
+                        error=None,
+                    )
+                return response
             except Exception as exc:
-                if attempt == 0 and bool(getattr(exc, "retryable", False)) and self.requests < self.budget:
+                if self.progress_callback:
+                    self.progress_callback(
+                        resource,
+                        params,
+                        None,
+                        self,
+                        request_succeeded=False,
+                        error=exc,
+                    )
+                if attempt == 0 and bool(getattr(exc, "retryable", False)) and self._request_attempts < self.budget:
                     self.retries += 1
+                    if self.progress_callback:
+                        self.progress_callback(
+                            resource,
+                            params,
+                            None,
+                            self,
+                            request_succeeded=False,
+                            error=exc,
+                            retry_scheduled=True,
+                        )
                     continue
                 raise
         raise RuntimeError("bounded request failed")
@@ -288,6 +332,300 @@ class PublicDataManager:
         self.contracts = contracts or SharedContractRegistry()
         self.clock = clock
         self._cancel_events: dict[str, threading.Event] = {}
+        self._active_jobs: set[str] = set()
+        if self.jobs_path.exists():
+            self.reconcile_stale_jobs()
+
+    def _diagnostic_path(self, diagnostic_id: str) -> Path:
+        return self.root / "diagnostics" / f"{diagnostic_id.replace(':', '_')}.json"
+
+    def _checkpoint_path(self, job_id: str) -> Path:
+        return self.root / "checkpoints" / f"{job_id}.json"
+
+    def _safe_exception_code(self, error: BaseException) -> str:
+        if isinstance(error, PublicDataError):
+            return error.code
+        if isinstance(error, BudgetExhausted):
+            return "PUBLIC_REQUEST_BUDGET_EXHAUSTED"
+        if isinstance(error, CollectionCancelled):
+            return "PUBLIC_COLLECTION_CANCELLED"
+        return "PUBLIC_COLLECTION_INTERNAL_FAILURE"
+
+    def _safe_exception_summary(self, error: BaseException) -> str:
+        if isinstance(error, PublicDataError):
+            return error.message
+        if isinstance(error, BudgetExhausted):
+            return "The owner request budget was reached."
+        if isinstance(error, CollectionCancelled):
+            return "Collection was cancelled by the owner."
+        return "The public collection failed safely before terminal completion."
+
+    def _write_diagnostic(
+        self,
+        *,
+        job_id: str,
+        source_id: str,
+        phase: str,
+        error: BaseException | None,
+        counters: Mapping[str, Any],
+        checkpoint_available: bool | None,
+        resumable: bool,
+    ) -> str:
+        code = self._safe_exception_code(error) if error else "PUBLIC_JOB_INTERRUPTED"
+        diagnostic_id = deterministic_id("public_diagnostic", job_id, code)
+        payload = {
+            "schema_name": "public_collection_diagnostic",
+            "schema_version": "1.0.0",
+            "diagnostic_id": diagnostic_id,
+            "job_id": job_id,
+            "source_id": source_id,
+            "phase": phase,
+            "exception_class": type(error).__name__ if error else "ExecutionInterrupted",
+            "failure_code": code,
+            "summary": self._safe_exception_summary(error) if error else "Execution ended before terminal state persistence.",
+            "created_at": iso(self.clock()),
+            "counters": dict(counters),
+            "checkpoint_available": checkpoint_available,
+            "resumable": resumable,
+            "publication_staging_existed": None,
+            "retry_safe": resumable,
+        }
+        atomic_write_json(self._diagnostic_path(diagnostic_id), payload)
+        return diagnostic_id
+
+    def _write_checkpoint(
+        self,
+        *,
+        job: Mapping[str, Any],
+        progress: Mapping[str, Any],
+    ) -> None:
+        checkpoint = {
+            "schema_name": "public_collection_checkpoint",
+            "schema_version": "1.0.0",
+            "job_id": job["job_id"],
+            "source_id": job["source_id"],
+            "source_mode": job["source_mode"],
+            "request_budget": job["request_budget"],
+            "max_pages": job["max_pages"],
+            "max_results": job["max_results"],
+            "phase": progress.get("phase", "REQUESTING"),
+            "next_page_token": progress.get("last_successful_cursor"),
+            "completed_page_marker": progress.get("completed_page_marker"),
+            "completed_resource_ids": sorted(set(progress.get("completed_resource_ids", []))),
+            "resource_counts": dict(progress.get("resource_counts", {})),
+            "hidden_count": progress.get("hidden_count", 0),
+            "unavailable_count": progress.get("unavailable_count", 0),
+            "deleted_private_count": progress.get("deleted_private_count", 0),
+            "official_request_count": progress.get("official_request_count"),
+            "retry_count": progress.get("retry_count"),
+            "quota_units": progress.get("quota_units"),
+            "pages": progress.get("pages"),
+            "request_budget_remaining": max(
+                0,
+                int(job["request_budget"]) - int(progress.get("official_request_count") or 0),
+            ),
+            "snapshot_timestamp": progress.get("snapshot_timestamp"),
+            "parent_dataset_id": job.get("parent_dataset_id"),
+            "resume_authorized": True,
+        }
+        atomic_write_json(self._checkpoint_path(str(job["job_id"])), checkpoint)
+
+    def _progress_callback(
+        self,
+        *,
+        job: dict[str, Any],
+        progress: dict[str, Any],
+        resource: str,
+        params: Mapping[str, Any],
+        response: Mapping[str, Any] | None,
+        api: _BoundedClient,
+        request_succeeded: bool,
+        error: BaseException | None,
+        retry_scheduled: bool = False,
+    ) -> None:
+        progress["official_request_count"] = api.requests
+        progress["retry_count"] = api.retries
+        progress["quota_units"] = api.quota_units
+        progress["counter_history_complete"] = True
+        if retry_scheduled:
+            progress["phase"] = "RETRY_SCHEDULED"
+        elif request_succeeded:
+            progress["phase"] = {
+                "channels": "CHANNEL_METADATA",
+                "playlistItems": "PUBLIC_PLAYLIST_ITEMS",
+                "videos": "VIDEO_BATCH",
+                "playlists": "PUBLIC_PLAYLISTS",
+            }.get(resource, "REQUESTING")
+            items = response.get("items", []) if isinstance(response, Mapping) else []
+            if isinstance(items, list):
+                count_key = {
+                    "channels": "channels",
+                    "playlistItems": "playlist_items",
+                    "videos": "videos",
+                    "playlists": "playlists",
+                }.get(resource)
+                if count_key:
+                    progress["resource_counts"][count_key] = (
+                        int(progress["resource_counts"].get(count_key, 0) or 0) + len(items)
+                    )
+                for item in items:
+                    if not isinstance(item, Mapping):
+                        continue
+                    raw_id = item.get("id")
+                    if isinstance(raw_id, Mapping):
+                        raw_id = raw_id.get("videoId") or raw_id.get("channelId") or raw_id.get("playlistId")
+                    identity = str(
+                        raw_id
+                        or item.get("contentDetails", {}).get("videoId")
+                        or item.get("snippet", {}).get("playlistId")
+                        or ""
+                    )
+                    if identity:
+                        progress["completed_resource_ids"].append(identity)
+            progress["last_successful_cursor"] = (
+                str(response.get("nextPageToken"))
+                if isinstance(response, Mapping) and response.get("nextPageToken")
+                else None
+            )
+        else:
+            progress["phase"] = "REQUEST_FAILED"
+        job.update({
+            "phase": progress["phase"],
+            "updated_at": iso(self.clock()),
+            "official_request_count": progress["official_request_count"],
+            "retry_count": progress["retry_count"],
+            "quota_units": progress["quota_units"],
+            "pages": progress.get("pages", 0),
+            "resource_counts": dict(progress["resource_counts"]),
+            "hidden_count": progress.get("hidden_count", 0),
+            "unavailable_count": progress.get("unavailable_count", 0),
+            "deleted_private_count": progress.get("deleted_private_count", 0),
+            "checkpoint_available": True,
+            "counter_history_complete": True,
+        })
+        self._write_checkpoint(job=job, progress=progress)
+        self._write_job(job)
+
+    def reconcile_stale_jobs(self) -> list[str]:
+        jobs = self.list_jobs()
+        changed: list[str] = []
+        now = iso(self.clock())
+        for job in jobs:
+            job_id = str(job.get("job_id") or "")
+            if not job_id or job.get("status") != "RUNNING" or job_id in self._active_jobs:
+                continue
+            checkpoint_available = self._checkpoint_path(job_id).exists()
+            previous_status = job.get("status")
+            job.update({
+                "status": "INTERRUPTED",
+                "phase": "INTERRUPTED",
+                "updated_at": now,
+                "completed_at": now,
+                "checkpoint_available": checkpoint_available,
+                "resumable": checkpoint_available,
+                "counter_history_complete": False,
+                "official_request_count": None,
+                "retry_count": None,
+                "pages": None,
+                "resource_counts": {
+                    "channels": None,
+                    "videos": None,
+                    "playlists": None,
+                    "playlist_items": None,
+                },
+                "failure_code": "PUBLIC_JOB_INTERRUPTED",
+                "failure_summary": "Execution ended before terminal state persistence.",
+                "diagnostic_id": self._write_diagnostic(
+                    job_id=job_id,
+                    source_id=str(job.get("source_id") or ""),
+                    phase="INTERRUPTED",
+                    error=None,
+                    counters={
+                        "official_request_count": None,
+                        "retry_count": None,
+                        "pages": None,
+                        "resource_counts": {
+                            "channels": None,
+                            "videos": None,
+                            "playlists": None,
+                            "playlist_items": None,
+                        },
+                    },
+                    checkpoint_available=checkpoint_available,
+                    resumable=checkpoint_available,
+                ),
+            })
+            history = list(job.get("audit_history") or [])
+            history.append({
+                "event": "STALE_RUNNING_RECONCILED",
+                "from_status": previous_status,
+                "to_status": "INTERRUPTED",
+                "at": now,
+            })
+            job["audit_history"] = history
+            changed.append(job_id)
+        if changed:
+            self._ensure()
+            atomic_write_json(self.jobs_path, jobs)
+        return changed
+
+    def _finalize_job_failure(
+        self,
+        *,
+        job: dict[str, Any],
+        progress: dict[str, Any],
+        error: BaseException,
+        phase: str,
+    ) -> tuple[dict[str, Any], str]:
+        checkpoint_available = self._checkpoint_path(str(job["job_id"])).exists()
+        resumable = checkpoint_available
+        status = "PARTIAL" if resumable else "FAILED"
+        job.update({
+            "status": status,
+            "phase": phase,
+            "updated_at": iso(self.clock()),
+            "completed_at": iso(self.clock()),
+            "checkpoint_available": checkpoint_available,
+            "resumable": resumable,
+            "counter_history_complete": bool(progress.get("counter_history_complete", False)),
+            "failure_code": self._safe_exception_code(error),
+            "failure_summary": self._safe_exception_summary(error),
+            "official_request_count": progress.get("official_request_count"),
+            "retry_count": progress.get("retry_count"),
+            "quota_units": progress.get("quota_units"),
+            "pages": progress.get("pages"),
+            "resource_counts": dict(progress.get("resource_counts", {})),
+            "hidden_count": progress.get("hidden_count", 0),
+            "unavailable_count": progress.get("unavailable_count", 0),
+            "deleted_private_count": progress.get("deleted_private_count", 0),
+            "result_dataset_id": None,
+        })
+        diagnostic_id = self._write_diagnostic(
+            job_id=str(job["job_id"]),
+            source_id=str(job["source_id"]),
+            phase=phase,
+            error=error,
+            counters={
+                "official_request_count": job["official_request_count"],
+                "retry_count": job["retry_count"],
+                "pages": job["pages"],
+                "resource_counts": job["resource_counts"],
+            },
+            checkpoint_available=checkpoint_available,
+            resumable=resumable,
+        )
+        job["diagnostic_id"] = diagnostic_id
+        history = list(job.get("audit_history") or [])
+        history.append({
+            "event": "JOB_TERMINALIZED",
+            "from_status": "RUNNING",
+            "to_status": status,
+            "at": job["completed_at"],
+            "failure_code": job["failure_code"],
+        })
+        job["audit_history"] = history
+        self._write_job(job)
+        return job, diagnostic_id
 
     @property
     def sources_path(self) -> Path:
@@ -382,8 +720,8 @@ class PublicDataManager:
         self._ensure()
         current = _json(self.root / "connection_usage.json", {})
         current.update({
-            "request_count": int(current.get("request_count", 0) or 0) + api.requests,
-            "quota_units": int(current.get("quota_units", 0) or 0) + api.quota_units,
+            "request_count": int(current.get("request_count", 0) or 0) + api._request_attempts,
+            "quota_units": int(current.get("quota_units", 0) or 0) + (api.quota_units - api._quota_offset),
             "last_used_at": iso(self.clock()),
         })
         atomic_write_json(self.root / "connection_usage.json", current)
@@ -789,7 +1127,17 @@ class PublicDataManager:
             "failure_summary":failure,"result_dataset_ids":[],
         })
 
-    def collect(self, source_id: str, *, request_budget: int | None = None, max_pages: int | None = None, max_results: int | None = None, client: Any | None = None, cancel_check: Callable[[], bool] | None = None) -> dict[str, Any]:
+    def collect(
+        self,
+        source_id: str,
+        *,
+        request_budget: int | None = None,
+        max_pages: int | None = None,
+        max_results: int | None = None,
+        client: Any | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+        _resume_checkpoint: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
         source = next((item for item in self.list_sources() if item.get("source_id") == source_id), None)
         if source is None:
             raise PublicDataError("PUBLIC_SOURCE_NOT_FOUND", "The public source was not found.", 404)
@@ -801,41 +1149,157 @@ class PublicDataManager:
             raise PublicDataError("PUBLIC_COLLECTION_LIMIT_INVALID", "Collection limits must be whole numbers.") from exc
         if not 1 <= budget <= 100 or not 1 <= pages <= 50 or not 1 <= results <= 50:
             raise PublicDataError("PUBLIC_COLLECTION_LIMIT_INVALID", "Collection limits are outside the bounded range.")
+        prior_requests = int((_resume_checkpoint or {}).get("official_request_count") or 0)
+        prior_retries = int((_resume_checkpoint or {}).get("retry_count") or 0)
+        prior_quota = int((_resume_checkpoint or {}).get("quota_units") or 0)
+        run_budget = budget - prior_requests
+        if run_budget < 1:
+            raise PublicDataError(
+                "PUBLIC_COLLECTION_BUDGET_EXHAUSTED",
+                "The original owner-approved request budget has no remaining capacity.",
+                409,
+            )
         started = self.clock()
         job_id = generated_run_id("public_collection", started)
         cancel_event = threading.Event()
         self._cancel_events[job_id] = cancel_event
         combined_cancel = lambda: cancel_event.is_set() or bool(cancel_check and cancel_check())
-        api = _BoundedClient(self._client(client), budget, combined_cancel)
         running_contract = self._job_state_contract(source, job_id, started, "RUNNING", budget)
-        self._write_job({"job_id":job_id,"source_id":source_id,"source_label":source["label"],"source_mode":source["source_mode"],"collection_type":"PUBLIC_SNAPSHOT","status":"RUNNING","requested_categories":running_contract["requested_data_categories"],"request_budget":budget,"max_pages":pages,"max_results":results,"official_request_count":0,"quota_units":0,"retry_count":0,"pages":0,"resource_counts":{},"started_at":iso(started),"completed_at":None,"resumable":False,"result_dataset_id":None,"failure_summary":"","contract":running_contract})
         parent = next((item.get("result_dataset_id") for item in reversed(self.list_jobs()) if item.get("source_id") == source_id and item.get("result_dataset_id")), None)
+        progress: dict[str, Any] = {
+            "phase": "STARTING", "official_request_count": prior_requests, "retry_count": prior_retries,
+            "quota_units": prior_quota, "pages": int((_resume_checkpoint or {}).get("pages") or 0),
+            "resource_counts": dict((_resume_checkpoint or {}).get("resource_counts") or {"channels": 0, "videos": 0, "playlists": 0, "playlist_items": 0}),
+            "hidden_count": 0, "unavailable_count": 0, "deleted_private_count": 0,
+            "last_successful_cursor": (_resume_checkpoint or {}).get("next_page_token"),
+            "completed_page_marker": (_resume_checkpoint or {}).get("completed_page_marker"),
+            "completed_resource_ids": list((_resume_checkpoint or {}).get("completed_resource_ids") or []),
+            "snapshot_timestamp": iso(started), "counter_history_complete": True,
+        }
+        job: dict[str, Any] = {
+            "job_id": job_id, "source_id": source_id, "source_label": source["label"], "source_mode": source["source_mode"],
+            "collection_type": "PUBLIC_SNAPSHOT", "status": "RUNNING", "phase": "STARTING",
+            "requested_categories": running_contract["requested_data_categories"], "request_budget": budget,
+            "max_pages": pages, "max_results": results, "official_request_count": prior_requests, "quota_units": prior_quota,
+            "retry_count": prior_retries, "pages": progress["pages"], "resource_counts": dict(progress["resource_counts"]),
+            "hidden_count": 0, "unavailable_count": 0, "deleted_private_count": 0,
+            "started_at": iso(started), "updated_at": iso(started), "completed_at": None,
+            "checkpoint_available": False, "resumable": False, "counter_history_complete": True,
+            "result_dataset_id": None, "failure_code": None, "failure_summary": "", "diagnostic_id": None,
+            "parent_dataset_id": parent, "resume_of_job_id": (_resume_checkpoint or {}).get("job_id"),
+            "audit_history": [{"event": "JOB_STARTED", "status": "RUNNING", "at": iso(started)}],
+            "contract": running_contract,
+        }
+        self._write_job(job)
+        self._active_jobs.add(job_id)
+        api: _BoundedClient | None = None
+        finalized = False
         try:
-            if source["source_mode"] == "CHANNEL":
-                tables, channels, videos, missing, coverage = self._channel_collection(api, source, pages, results, combined_cancel)
-            else:
-                tables, channels, videos, missing, coverage = self._search_collection(api, source, pages, results)
-            status = "PARTIAL" if coverage["budget_exhausted"] or missing else "COMPLETED"
-        except (BudgetExhausted, CollectionCancelled) as exc:
-            categories = running_contract["requested_data_categories"]
-            tables, channels, videos, missing, coverage = ({"sources.csv": (["source_id"], [source])}, [], [], ["COLLECTION_CANCELLED" if isinstance(exc, CollectionCancelled) else "REQUEST_BUDGET_EXHAUSTED"], {"schema_name":"public_coverage_report","schema_version":"1.0.0","source_id":source_id,"dataset_access":"PUBLIC","requested_categories":categories,"collected_counts":{},"missing_counts":{"collection_stopped":1},"pagination_complete":False,"budget_exhausted":isinstance(exc,BudgetExhausted),"snapshot_at":iso(self.clock()),"api_freshness":iso(self.clock()),"official_request_count":api.requests,"quota_units":api.quota_units,"retry_count":api.retries,"pages":api.pages,"missing_rows":[]})
-            status = "CANCELLED" if isinstance(exc, CollectionCancelled) else "PARTIAL"
+            api = _BoundedClient(
+                self._client(client), run_budget, combined_cancel,
+                lambda resource, params, response, bounded, **info: self._progress_callback(
+                    job=job, progress=progress, resource=resource, params=params, response=response, api=bounded, **info
+                ),
+                request_offset=prior_requests,
+                retry_offset=prior_retries,
+                quota_offset=prior_quota,
+            )
+            api.pages = int((_resume_checkpoint or {}).get("pages") or 0)
+            job.update({"phase": "REQUESTING", "updated_at": iso(self.clock())})
+            self._write_job(job)
+            try:
+                if source["source_mode"] == "CHANNEL":
+                    tables, channels, videos, missing, coverage = self._channel_collection(api, source, pages, results, combined_cancel)
+                else:
+                    tables, channels, videos, missing, coverage = self._search_collection(api, source, pages, results)
+                status = "PARTIAL" if coverage["budget_exhausted"] or missing else "COMPLETED"
+            except (BudgetExhausted, CollectionCancelled) as exc:
+                categories = running_contract["requested_data_categories"]
+                tables, channels, videos, missing, coverage = (
+                    {"sources.csv": (["source_id"], [source])}, [], [],
+                    ["COLLECTION_CANCELLED" if isinstance(exc, CollectionCancelled) else "REQUEST_BUDGET_EXHAUSTED"],
+                    {
+                        "schema_name": "public_coverage_report", "schema_version": "1.0.0", "source_id": source_id,
+                        "dataset_access": "PUBLIC", "requested_categories": categories, "collected_counts": {},
+                        "missing_counts": {"collection_stopped": 1}, "pagination_complete": False,
+                        "budget_exhausted": isinstance(exc, BudgetExhausted), "snapshot_at": iso(self.clock()),
+                        "api_freshness": iso(self.clock()), "official_request_count": api.requests,
+                        "quota_units": api.quota_units, "retry_count": api.retries, "pages": api.pages, "missing_rows": [],
+                    },
+                )
+                status = "CANCELLED" if isinstance(exc, CollectionCancelled) else "PARTIAL"
+            progress.update({
+                "phase": "DATASET_PUBLICATION", "pages": coverage.get("pages", api.pages),
+                "resource_counts": dict(coverage.get("collected_counts", {})),
+                "snapshot_timestamp": coverage.get("snapshot_at"),
+                "hidden_count": sum(1 for row in coverage.get("missing_rows", []) if row.get("status") == "HIDDEN"),
+                "unavailable_count": sum(1 for row in coverage.get("missing_rows", []) if row.get("status") in {"UNAVAILABLE", "MISSING"}),
+                "deleted_private_count": sum(1 for row in coverage.get("missing_rows", []) if row.get("reason") == "DELETED_OR_PRIVATE"),
+                "last_successful_cursor": None,
+            })
+            job.update({
+                "phase": progress["phase"], "updated_at": iso(self.clock()), "pages": progress["pages"],
+                "resource_counts": dict(progress["resource_counts"]), "hidden_count": progress["hidden_count"],
+                "unavailable_count": progress["unavailable_count"], "deleted_private_count": progress["deleted_private_count"],
+            })
+            self._write_checkpoint(job=job, progress=progress)
+            job["checkpoint_available"] = True
+            self._write_job(job)
+            try:
+                manifest, job_contract = self._publish_dataset(
+                    source=source, job_id=job_id, collected_at=coverage["snapshot_at"], tables=tables,
+                    channel_rows=channels, video_rows=videos, missing=missing, coverage=coverage,
+                    parent_dataset_id=parent, status=status, request_budget=budget,
+                )
+            except Exception as exc:
+                failed_job, diagnostic_id = self._finalize_job_failure(
+                    job=job, progress=progress, error=exc, phase="DATASET_PUBLICATION"
+                )
+                finalized = True
+                raise PublicDataError(
+                    "PUBLIC_DATASET_PUBLICATION_FAILED",
+                    f"Public dataset publication failed safely. Job {failed_job['job_id']}; diagnostic {diagnostic_id}.",
+                    502,
+                ) from exc
+            if status in {"PARTIAL", "CANCELLED"}:
+                self._write_checkpoint(job=job, progress=progress)
+            elif self._checkpoint_path(job_id).exists():
+                self._checkpoint_path(job_id).unlink()
+            job.update({
+                "status": status, "phase": "COMPLETE", "updated_at": iso(self.clock()), "completed_at": iso(self.clock()),
+                "checkpoint_available": status in {"PARTIAL", "CANCELLED"}, "resumable": status in {"PARTIAL", "CANCELLED"},
+                "counter_history_complete": True, "official_request_count": api.requests, "quota_units": api.quota_units,
+                "retry_count": api.retries, "pages": coverage.get("pages", api.pages),
+                "resource_counts": dict(coverage.get("collected_counts", {})),
+                "hidden_count": progress["hidden_count"], "unavailable_count": progress["unavailable_count"],
+                "deleted_private_count": progress["deleted_private_count"], "result_dataset_id": manifest["dataset_id"],
+                "failure_code": None, "failure_summary": "", "diagnostic_id": None,
+                "audit_history": list(job.get("audit_history") or []) + [{
+                    "event": "DATASET_PUBLISHED", "status": status, "at": iso(self.clock()), "dataset_id": manifest["dataset_id"],
+                }],
+            })
+            self._write_job(job)
+            finalized = True
+            return {"job": job, "dataset": self.dataset_detail(manifest["dataset_id"])}
         except PublicDataError as exc:
-            failed_contract = self._job_state_contract(source, job_id, started, "FAILED", budget, requests=api.quota_units, failure=exc.message)
-            self._write_job({"job_id":job_id,"source_id":source_id,"source_label":source["label"],"source_mode":source["source_mode"],"collection_type":"PUBLIC_SNAPSHOT","status":"FAILED","requested_categories":failed_contract["requested_data_categories"],"request_budget":budget,"max_pages":pages,"max_results":results,"official_request_count":api.requests,"quota_units":api.quota_units,"retry_count":api.retries,"pages":api.pages,"started_at":iso(started),"completed_at":iso(self.clock()),"resumable":False,"result_dataset_id":None,"failure_summary":exc.message,"contract":failed_contract})
+            if not finalized:
+                self._finalize_job_failure(job=job, progress=progress, error=exc, phase=job.get("phase", "REQUESTING"))
             raise
         except Exception as exc:
-            failed_contract = self._job_state_contract(source, job_id, started, "FAILED", budget, requests=api.quota_units, failure="The official public collection failed safely.")
-            self._write_job({"job_id":job_id,"source_id":source_id,"source_label":source["label"],"source_mode":source["source_mode"],"collection_type":"PUBLIC_SNAPSHOT","status":"FAILED","requested_categories":failed_contract["requested_data_categories"],"request_budget":budget,"max_pages":pages,"max_results":results,"official_request_count":api.requests,"quota_units":api.quota_units,"retry_count":api.retries,"pages":api.pages,"started_at":iso(started),"completed_at":iso(self.clock()),"resumable":False,"result_dataset_id":None,"failure_summary":"The official public collection failed safely.","contract":failed_contract})
-            raise PublicDataError("PUBLIC_COLLECTION_FAILED", "The public collection failed safely without publishing a dataset.", 502) from exc
+            failed_job, diagnostic_id = self._finalize_job_failure(
+                job=job, progress=progress, error=exc, phase=job.get("phase", "REQUESTING")
+            )
+            finalized = True
+            raise PublicDataError(
+                "PUBLIC_COLLECTION_FAILED",
+                f"The public collection failed safely. Job {failed_job['job_id']}; diagnostic {diagnostic_id}.",
+                502,
+            ) from exc
         finally:
-            self._record_connection_usage(api)
+            if api is not None:
+                self._record_connection_usage(api)
             self._cancel_events.pop(job_id, None)
-        collected_at = coverage["snapshot_at"]
-        manifest, job_contract = self._publish_dataset(source=source, job_id=job_id, collected_at=collected_at, tables=tables, channel_rows=channels, video_rows=videos, missing=missing, coverage=coverage, parent_dataset_id=parent, status=status, request_budget=budget)
-        job = {"job_id":job_id,"source_id":source_id,"source_label":source["label"],"source_mode":source["source_mode"],"collection_type":"PUBLIC_SNAPSHOT","status":status,"requested_categories":coverage["requested_categories"],"request_budget":budget,"max_pages":pages,"max_results":results,"official_request_count":api.requests,"quota_units":api.quota_units,"retry_count":api.retries,"pages":api.pages,"resource_counts":coverage["collected_counts"],"started_at":iso(started),"completed_at":iso(self.clock()),"resumable":status in {"PARTIAL","CANCELLED"},"result_dataset_id":manifest["dataset_id"],"failure_summary":"Collection was cancelled by the owner." if status == "CANCELLED" else "Public resources were unavailable or the request budget ended." if status == "PARTIAL" else "","contract":job_contract}
-        self._write_job(job)
-        return {"job": job, "dataset": self.dataset_detail(manifest["dataset_id"])}
+            self._active_jobs.discard(job_id)
 
     def _write_job(self, job: dict[str, Any]) -> None:
         jobs = self.list_jobs()
@@ -858,7 +1322,14 @@ class PublicDataManager:
         checkpoint = _json(self.root / "checkpoints" / f"{job_id}.json", {})
         if not checkpoint.get("resume_authorized") or checkpoint.get("source_id") != job.get("source_id"):
             raise PublicDataError("PUBLIC_COLLECTION_CHECKPOINT_INVALID", "The collection checkpoint is unavailable or invalid.", 409)
-        return self.collect(job["source_id"], request_budget=job["request_budget"], max_pages=job.get("max_pages"), max_results=job.get("max_results"), client=client)
+        return self.collect(
+            job["source_id"],
+            request_budget=job["request_budget"],
+            max_pages=job.get("max_pages"),
+            max_results=job.get("max_results"),
+            client=client,
+            _resume_checkpoint=checkpoint,
+        )
 
     def export(self, dataset_ids: Sequence[str]) -> dict[str, Any]:
         selected = list(dict.fromkeys(str(item) for item in dataset_ids if str(item).strip()))
