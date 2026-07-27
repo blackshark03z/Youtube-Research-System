@@ -189,6 +189,21 @@ PUBLIC_DATA_PAGE = r"""<!doctype html>
       const data=await api("/api/v2/public-data/exports"); const exports=data.exports || [];
       byId("exportList").innerHTML=exports.length ? exports.slice().reverse().map(e=>`<article class="card"><div class="split"><div><h3>Public Data Pack</h3><div class="meta">${escapeHtml(e.dataset_ids.length)} dataset(s)</div></div>${pill(e.status)}</div><div class="meta mono" style="margin-top:8px">${escapeHtml(e.zip_sha256)}</div><a class="button secondary" style="display:inline-flex;align-items:center;text-decoration:none;margin-top:10px" href="${escapeHtml(e.download_url)}">Download ZIP</a></article>`).join("") : `<div class="empty">No exports.</div>`;
     }
+    function canonicalBulkRowDetails(batch, row) {
+      const sourceType=String(row.canonical_source_type || "");
+      const canonicalId=sourceType === "VIDEO" ? row.canonical_video_id : row.canonical_channel_id;
+      const resolved=sourceType === "VIDEO"
+        ? batch.resolved_videos?.[row.canonical_video_id]
+        : batch.resolved_channels?.[row.canonical_channel_id];
+      const title=resolved?.snippet?.title || row.owner_readable_title || "Title unavailable";
+      const officialHandle=sourceType === "CHANNEL"
+        ? (resolved?.snippet?.customUrl || "Handle unavailable")
+        : "Not applicable";
+      const duplicateGroup=canonicalId
+        ? `${sourceType.toLowerCase()}:${canonicalId}`
+        : "Unavailable";
+      return { canonicalId, title, officialHandle, duplicateGroup };
+    }
     function renderBulk(batch) {
       state.bulkBatch=batch;
       byId("bulkActions").style.display="block";
@@ -198,7 +213,7 @@ PUBLIC_DATA_PAGE = r"""<!doctype html>
       const estimated=batch.confirmation?.estimated_request_maximum ?? resolution.estimated_collection_request_maximum ?? "Pending";
       byId("bulkSummary").innerHTML=`<div class="card"><div class="split"><div><h3>${escapeHtml(batch.status)}</h3><div class="meta">Rows: ${escapeHtml(totals.total_rows || 0)} | Channels: ${escapeHtml(totals.candidate_channels || 0)} | Videos: ${escapeHtml(totals.candidate_videos || 0)} | Duplicates: ${escapeHtml(totals.duplicates || 0)} | Invalid: ${escapeHtml(totals.invalid_rows || 0)} | Unsupported: ${escapeHtml(totals.unsupported_rows || 0)} | Resolution required: ${escapeHtml(totals.rows_requiring_official_resolution || 0)}</div></div>${pill(resolution.status || "NOT_REQUESTED")}</div><div class="meta" style="margin-top:8px">Official resolution requests: ${escapeHtml(resolution.official_request_count || 0)} | Canonical channels: ${escapeHtml(resolution.canonical_channel_count || 0)} | Direct videos: ${escapeHtml(resolution.canonical_direct_video_count || 0)} | Estimated collection maximum: ${escapeHtml(estimated)}</div><div class="meta" style="margin-top:6px">Candidate videos scanned: ${escapeHtml(counters.candidate_videos_resolved ?? "Pending")} | Threshold-qualified: ${escapeHtml(counters.qualifying_videos_collected ?? "Pending")} | Filtered below threshold: ${escapeHtml(counters.videos_filtered_below_view_threshold ?? "Pending")} | View count unavailable: ${escapeHtml(counters.videos_with_unavailable_view_count ?? "Pending")}</div></div>`;
       const shown=value=>value === null || value === undefined || value === "" ? "-" : escapeHtml(value);
-      byId("bulkRows").innerHTML=`<div class="table-wrap"><table><thead><tr><th>Row</th><th>Input</th><th>Detected</th><th>Local identity</th><th>Canonical identity</th><th>Resolution required</th><th>Resolution</th><th>Duplicate</th><th>Collection outcome</th></tr></thead><tbody>${(batch.rows || []).map(row=>`<tr><td>${shown(row.input_row_number)}</td><td class="machine">${shown(row.sanitized_original_input)}</td><td>${shown(row.detected_input_type)}</td><td class="machine">${shown(row.locally_normalized_identity)}</td><td class="machine">${shown(row.canonical_video_id || row.canonical_channel_id)}</td><td>${row.resolution_required ? "YES" : "NO"}</td><td>${shown(row.resolution_status || row.validity_status)}</td><td>${shown(row.duplicate_of_row)}</td><td>${shown(row.collection_status)}${row.missing_or_failure_reason ? `<br><span class="meta">${shown(row.missing_or_failure_reason)}</span>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+      byId("bulkRows").innerHTML=`<div class="table-wrap"><table><thead><tr><th>Row</th><th>Input</th><th>Detected</th><th>Local identity</th><th>Status</th><th>Canonical title</th><th>Canonical ID</th><th>Official handle</th><th>Duplicate group</th><th>Resolution required</th><th>Resolution outcome</th><th>Duplicate row</th><th>Collection outcome</th></tr></thead><tbody>${(batch.rows || []).map(row=>{const details=canonicalBulkRowDetails(batch,row);return `<tr><td>${shown(row.input_row_number)}</td><td class="machine">${shown(row.sanitized_original_input)}</td><td>${shown(row.detected_input_type)}</td><td class="machine">${shown(row.locally_normalized_identity)}</td><td>${shown(row.validity_status)}</td><td>${shown(details.title)}</td><td class="machine">${shown(details.canonicalId)}</td><td class="machine">${shown(details.officialHandle)}</td><td class="machine">${shown(details.duplicateGroup)}</td><td>${row.resolution_required ? "YES" : "NO"}</td><td>${shown(row.resolution_status || row.validity_status)}</td><td>${shown(row.duplicate_of_row)}</td><td>${shown(row.collection_status)}${row.missing_or_failure_reason ? `<br><span class="meta">${shown(row.missing_or_failure_reason)}</span>` : ""}</td></tr>`;}).join("")}</tbody></table></div>`;
       byId("bulkResolveButton").disabled=batch.status !== "LOCAL_PREVIEW";
       byId("bulkCollectButton").disabled=batch.status !== "RESOLVED";
       updateBulkConfirmationSummary();

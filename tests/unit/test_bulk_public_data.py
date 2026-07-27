@@ -516,3 +516,85 @@ def test_bulk_routes_and_ui_keep_preview_resolution_collection_separate(tmp_path
         "not an automatic viral or outlier classification",
     ):
         assert marker in PUBLIC_DATA_PAGE
+
+
+def test_bulk_resolution_titles_are_canonical_reloadable_and_side_effect_free(
+    tmp_path: Path,
+) -> None:
+    service = manager(tmp_path)
+    preview = service.bulk_preview({
+        "input_text": "\n".join((
+            "@input-kokishin",
+            "@input-deep-epoch",
+            "@input-venn",
+            "@input-korean",
+        )),
+        "input_format": "TEXT",
+    })
+    canonical = {
+        "input-kokishin": (CID, "Kokishin", "@kokishinmedia"),
+        "input-deep-epoch": (CID_2, "Deep Epoch", "@deepepoch-c3c"),
+        "input-venn": ("UC" + "C" * 22, "Venn Stories", "@vennstories"),
+        "input-korean": ("UC" + "D" * 22, "\uacbd\uc81c\ucd08\uace0\uc218", "@\uacbd\uc81c\ucd08\uace0\uc218"),
+    }
+
+    def resolved_channel(params: dict) -> dict:
+        channel_id, title, handle = canonical[params["forHandle"]]
+        item = channel_item(channel_id, title)
+        item["snippet"]["customUrl"] = handle
+        return {"items": [item]}
+
+    client = QueueClient({"channels": resolved_channel})
+    resolved = service.bulk_resolve(
+        preview["batch_id"],
+        request_budget=4,
+        client=client,
+    )
+    assert [row["owner_readable_title"] for row in resolved["rows"]] == [
+        "Kokishin",
+        "Deep Epoch",
+        "Venn Stories",
+        "\uacbd\uc81c\ucd08\uace0\uc218",
+    ]
+    assert [
+        resolved["resolved_channels"][row["canonical_channel_id"]]["snippet"]["customUrl"]
+        for row in resolved["rows"]
+    ] == [
+        "@kokishinmedia",
+        "@deepepoch-c3c",
+        "@vennstories",
+        "@\uacbd\uc81c\ucd08\uace0\uc218",
+    ]
+    assert len(client.calls) == 4
+    assert resolved["resolution"]["official_request_count"] == 4
+    assert resolved["resolution"]["quota_units"] == 4
+    assert resolved["resolution"]["retry_count"] == 0
+
+    reloaded = service.bulk_batch_detail(preview["batch_id"])
+    assert reloaded == resolved
+    assert len(client.calls) == 4
+    assert service.connection_status()["request_count"] == 4
+    assert service.connection_status()["quota_units"] == 4
+    assert service.list_sources() == []
+    assert service.list_jobs() == []
+    assert service.list_datasets() == []
+    assert service.list_exports() == []
+
+
+def test_bulk_ui_uses_canonical_title_handle_safe_escaping_and_fallback() -> None:
+    for marker in (
+        "function canonicalBulkRowDetails(batch, row)",
+        "batch.resolved_channels?.[row.canonical_channel_id]",
+        "resolved?.snippet?.title || row.owner_readable_title || \"Title unavailable\"",
+        "resolved?.snippet?.customUrl || \"Handle unavailable\"",
+        "<th>Canonical title</th>",
+        "<th>Canonical ID</th>",
+        "<th>Official handle</th>",
+        "<th>Duplicate group</th>",
+        "${shown(details.title)}",
+        "${shown(details.officialHandle)}",
+        "${shown(details.duplicateGroup)}",
+    ):
+        assert marker in PUBLIC_DATA_PAGE
+    assert "${details.title}" not in PUBLIC_DATA_PAGE
+    assert "${details.officialHandle}" not in PUBLIC_DATA_PAGE
