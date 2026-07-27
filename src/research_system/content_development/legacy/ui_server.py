@@ -18,6 +18,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from ...public_data import PublicDataError, PublicDataManager
+from ...public_data.ui import PUBLIC_DATA_PAGE
 from . import bounded_provider_evidence, bounded_research_foundation, channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger, owner_research_brief_flow, research_brief_content_adapter, research_execution_plan
 
 
@@ -935,9 +937,11 @@ def build_app_context(
     path_opener=None,
     research_provider_client=None,
     research_environment=None,
+    public_data_manager=None,
 ) -> dict:
+    resolved_root = Path(root or ROOT).resolve()
     return {
-        "root": Path(root or ROOT).resolve(),
+        "root": resolved_root,
         "competitor_video_fetcher": competitor_video_fetcher or fetch_competitor_video,
         "thumbnail_fetcher": thumbnail_fetcher or fetch_competitor_thumbnail,
         "metrics_syncer": metrics_syncer or channel_metrics.sync_channel_metrics,
@@ -954,6 +958,7 @@ def build_app_context(
         "path_opener": path_opener or (lambda path: os.startfile(str(path))),
         "research_provider_client": research_provider_client,
         "research_environment": research_environment,
+        "public_data_manager": public_data_manager or PublicDataManager(resolved_root),
     }
 
 
@@ -1182,6 +1187,49 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
         raise _v2_error("INVALID_REQUEST", "Invalid v2 route.", 404)
 
     try:
+        if parts[:3] == ["api", "v2", "public-data"]:
+            manager = ctx["public_data_manager"]
+            try:
+                if parts == ["api", "v2", "public-data", "connection"]:
+                    if method == "GET":
+                        return 200, {"connection": manager.connection_status()}
+                    if method == "POST":
+                        return 200, {"connection": manager.save_connection(payload.get("api_key", ""))}
+                if method == "POST" and parts == ["api", "v2", "public-data", "connection", "revoke"]:
+                    return 200, {"connection": manager.revoke_connection()}
+                if parts == ["api", "v2", "public-data", "sources"]:
+                    if method == "GET":
+                        return 200, {"sources": manager.list_sources()}
+                    if method == "POST":
+                        return 201, manager.register_source(payload)
+                if method == "POST" and parts == ["api", "v2", "public-data", "collections"]:
+                    return 201, manager.collect(
+                        str(payload.get("source_id", "")),
+                        request_budget=payload.get("request_budget"),
+                        max_pages=payload.get("max_pages"),
+                        max_results=payload.get("max_results"),
+                    )
+                if method == "POST" and len(parts) == 6 and parts[:4] == ["api", "v2", "public-data", "collections"] and parts[5] == "cancel":
+                    return 200, manager.cancel(urllib.parse.unquote(parts[4]))
+                if method == "POST" and len(parts) == 6 and parts[:4] == ["api", "v2", "public-data", "collections"] and parts[5] == "resume":
+                    return 201, manager.resume(urllib.parse.unquote(parts[4]))
+                if method == "GET" and parts == ["api", "v2", "public-data", "jobs"]:
+                    return 200, {"jobs": manager.list_jobs()}
+                if method == "GET" and parts == ["api", "v2", "public-data", "datasets"]:
+                    return 200, {"datasets": manager.list_datasets()}
+                if method == "GET" and len(parts) == 5 and parts[:4] == ["api", "v2", "public-data", "datasets"]:
+                    return 200, manager.dataset_detail(urllib.parse.unquote(parts[4]))
+                if parts == ["api", "v2", "public-data", "exports"]:
+                    if method == "GET":
+                        return 200, {"exports": manager.list_exports()}
+                    if method == "POST":
+                        return 201, manager.export(payload.get("dataset_ids", []))
+                if method == "GET" and len(parts) == 6 and parts[:4] == ["api", "v2", "public-data", "exports"] and parts[5] == "download":
+                    body, filename = manager.export_bytes(urllib.parse.unquote(parts[4]))
+                    return 200, {"__binary__": body, "content_type": "application/zip", "filename": filename}
+            except PublicDataError as exc:
+                raise _v2_error(exc.code, exc.message, exc.status) from exc
+
         if method in {"GET", "POST"} and parts == ["api", "v2", "research-briefs"]:
             try:
                 if method == "POST":
@@ -2066,6 +2114,7 @@ HTML_PAGE = r"""<!doctype html>
           <button type="button" class="workspace-tab" id="navProfilesBtn" data-workspace="profiles">Profiles</button>
           <button type="button" class="workspace-tab" id="navWorkflowBtn" data-workspace="workflow">Content Workflow</button>
           <button type="button" class="workspace-tab" id="navAnalyticsBtn" data-workspace="analytics">Analytics</button>
+          <a class="workspace-tab" href="/public-data">Public Data</a>
         </div>
       </section>
       <section class="panel">
@@ -7912,6 +7961,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/":
                 body = HTML_PAGE.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if parsed.path == "/public-data":
+                body = PUBLIC_DATA_PAGE.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))

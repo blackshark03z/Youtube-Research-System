@@ -17,15 +17,16 @@ The canonical three-file handoff remains `content.md`, `publishing_package.md`, 
 
 Duration or word count alone cannot pass high-depth validation. YouTube Auto is external manual production. Learning begins only after publication. No Research command generates audio, images, subtitles, video, upload, or analytics.
 
-## Approved Future Data Roadmap
+## Public Research Data
 
-Research 1.1.0 remains the current implemented and frozen baseline. The
-documentation-only
-[Research and Learning Data Roadmap](../studio-control/docs/RESEARCH_LEARNING_DATA_ROADMAP.md)
-assigns future competitor/public-market data management, Channel Continuation
-Research, and Market and Trend Discovery to Research.
+The bounded Public Research Data Manager is implemented offline and awaits
+owner configuration of a Research-owned YouTube Data API key plus a bounded
+live smoke. Open `http://127.0.0.1:8766/public-data` to configure the secure
+connection, register a public channel or market query, explicitly collect an
+immutable public snapshot, inspect coverage, and export a Market Research Data
+Pack.
 
-That roadmap does not implement collectors, datasets, imports, dual-mode UI,
-schemas, migrations, or automatic Learning write-back. The existing Research
-Brief, Content Workflow, Production Package 1.0.0, and YouTube Auto handoff
-remain unchanged.
+See [Public Research Data Manager](docs/PUBLIC_RESEARCH_DATA_MANAGER.md) and the
+[Research and Learning Data Roadmap](../studio-control/docs/RESEARCH_LEARNING_DATA_ROADMAP.md).
+The existing Research Brief, Content Workflow, Production Package 1.0.0, and
+YouTube Auto handoff remain unchanged.

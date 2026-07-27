@@ -1,0 +1,949 @@
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import tempfile
+import threading
+import uuid
+import zipfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+from urllib.parse import urlparse
+
+from ..shared.identity.ids import deterministic_id, generated_run_id
+from ..shared.parsing.common import duration_to_seconds
+from ..shared.retry.policy import RetryPolicy
+from ..shared.schemas.registry import SchemaRegistry
+from ..shared.storage.atomic import atomic_write_bytes, atomic_write_json, sha256_bytes, sha256_file
+from ..shared.validation.policies import validate_instance
+from .credential_store import CredentialStore, CredentialStoreError, WindowsCredentialStore
+from .contracts import CONTRACT_VERSION, SharedContractRegistry
+
+
+PUBLIC_SOURCE_MODES = {"CHANNEL", "MARKET_QUERY"}
+CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
+HANDLE_RE = re.compile(r"^[A-Za-z0-9._-]{1,30}$")
+PUBLIC_API = "YOUTUBE_DATA_API"
+
+
+class PublicDataError(RuntimeError):
+    def __init__(self, code: str, message: str, status: int = 400):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status = status
+
+
+class BudgetExhausted(RuntimeError):
+    pass
+
+
+class CollectionCancelled(RuntimeError):
+    pass
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _json(path: Path, fallback: Any) -> Any:
+    if not path.exists():
+        return fallback
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise PublicDataError("PUBLIC_DATA_STATE_INVALID", "Public data state is not valid JSON.", 500) from exc
+
+
+def _csv_bytes(fields: Sequence[str], rows: Sequence[Mapping[str, Any]]) -> bytes:
+    buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(buffer, fieldnames=list(fields), extrasaction="ignore", lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    return buffer.getvalue().encode("utf-8")
+
+
+def _portable_row_count(name: str, data: bytes) -> int | None:
+    if not name.lower().endswith(".csv"):
+        return None
+    return max(0, sum(1 for _ in csv.reader(io.StringIO(data.decode("utf-8")))) - 1)
+
+
+def _assert_export_safe(files: Mapping[str, bytes]) -> None:
+    if len(files) != len(set(files)):
+        raise PublicDataError("PUBLIC_EXPORT_UNSAFE", "Duplicate export paths were rejected.", 500)
+    forbidden = ("api_key", "client_secret", "refresh_token", "authorization_header", "__pycache__")
+    for name, data in files.items():
+        portable = name.replace("\\", "/")
+        if not portable or portable.startswith("/") or ".." in portable.split("/") or re.match(r"^[A-Za-z]:", portable):
+            raise PublicDataError("PUBLIC_EXPORT_UNSAFE", "An unsafe export path was rejected.", 500)
+        lowered = data.decode("utf-8", errors="ignore").casefold()
+        if any(token in lowered for token in forbidden) or re.search(r"[A-Za-z]:\\[^\r\n\"]+", lowered):
+            raise PublicDataError("PUBLIC_EXPORT_UNSAFE", "Credential or local-path material was rejected from the export.", 500)
+
+
+def _safe_text(value: Any, field: str, limit: int) -> str:
+    if not isinstance(value, str):
+        raise PublicDataError("PUBLIC_DATA_INPUT_INVALID", f"{field} must be text.")
+    value = value.strip()
+    if not value or len(value) > limit or "\x00" in value or ".." in value:
+        raise PublicDataError("PUBLIC_DATA_INPUT_INVALID", f"{field} is invalid or unsafe.")
+    return value
+
+
+def _safe_int(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number >= 0 else None
+
+
+def _public_stat(statistics: Mapping[str, Any], name: str) -> int | None:
+    return _safe_int(statistics.get(name))
+
+
+def _video_observation(
+    item: Mapping[str, Any],
+    fallback_channel_id: str,
+    collected_at: str,
+) -> tuple[dict[str, Any] | None, dict[str, Any], list[dict[str, str]]]:
+    snippet = item.get("snippet") if isinstance(item.get("snippet"), Mapping) else {}
+    statistics = item.get("statistics") if isinstance(item.get("statistics"), Mapping) else {}
+    details = item.get("contentDetails") if isinstance(item.get("contentDetails"), Mapping) else {}
+    video_id = str(item.get("id") or "")
+    channel_id = str(snippet.get("channelId") or fallback_channel_id or "")
+    title = str(snippet.get("title") or "")
+    published_at = str(snippet.get("publishedAt") or "")
+    duration_raw = str(details.get("duration") or "")
+    views = _public_stat(statistics, "viewCount")
+    try:
+        duration_seconds = duration_to_seconds(duration_raw)
+    except ValueError:
+        duration_seconds = None
+    thumbnail_url = str((snippet.get("thumbnails") or {}).get("default", {}).get("url") or "")
+    csv_row = {
+        "video_id": video_id,
+        "channel_id": channel_id,
+        "title": title,
+        "published_at": published_at,
+        "duration_seconds": duration_seconds,
+        "views": views,
+        "likes": _public_stat(statistics, "likeCount"),
+        "comments": _public_stat(statistics, "commentCount"),
+        "thumbnail_url": thumbnail_url,
+        "collected_at": collected_at,
+        "source_api": PUBLIC_API,
+    }
+    missing: list[dict[str, str]] = []
+    required = {
+        "video_id": video_id,
+        "channel_id": channel_id,
+        "title": title,
+        "published_at": published_at,
+        "duration": duration_seconds,
+        "views": views,
+    }
+    for field, value in required.items():
+        if value in (None, ""):
+            missing.append({
+                "resource_type": "video",
+                "resource_id": video_id or "UNKNOWN",
+                "status": "MISSING",
+                "reason": f"PUBLIC_{field.upper()}_UNAVAILABLE",
+            })
+    if missing:
+        return None, csv_row, missing
+    record = {
+        "schema_name": "competitor_video_record",
+        "schema_version": "1.0.0",
+        "created_at": collected_at,
+        "competitor_video_record_id": deterministic_id("public_video", video_id),
+        "video_id": video_id,
+        "youtube_channel_id": channel_id,
+        "title": title,
+        "published_at": published_at,
+        "duration_seconds": duration_seconds,
+        "public_metrics": {
+            "views": views,
+            "likes": csv_row["likes"],
+            "comments": csv_row["comments"],
+            "subscriber_count": None,
+        },
+        "thumbnail_reference": deterministic_id("public_thumbnail_metadata", video_id),
+        "collected_at": collected_at,
+        "raw_fields": {
+            "description": str(snippet.get("description") or ""),
+            "thumbnail_url": thumbnail_url,
+            "duration": duration_raw,
+        },
+        "human_annotations": {},
+        "ai_annotations": {},
+        "provenance": [{
+            "source_id": deterministic_id("youtube_video", video_id),
+            "source_type": PUBLIC_API,
+            "observed_at": collected_at,
+        }],
+    }
+    return record, csv_row, []
+
+
+def _channel_observation(item: Mapping[str, Any], source_id: str, collected_at: str) -> tuple[dict[str, Any] | None, dict[str, Any], list[dict[str, str]]]:
+    snippet = item.get("snippet") if isinstance(item.get("snippet"), Mapping) else {}
+    statistics = item.get("statistics") if isinstance(item.get("statistics"), Mapping) else {}
+    channel_id = str(item.get("id") or "")
+    title = str(snippet.get("title") or "")
+    hidden = bool(statistics.get("hiddenSubscriberCount", False))
+    subscribers = None if hidden else _public_stat(statistics, "subscriberCount")
+    csv_row = {"channel_id":channel_id,"title":title,"published_at":str(snippet.get("publishedAt") or ""),"subscriber_count":subscribers,"subscriber_state":"HIDDEN" if hidden else "PUBLIC_OR_MISSING","view_count":_public_stat(statistics,"viewCount"),"video_count":_public_stat(statistics,"videoCount"),"collected_at":collected_at,"source_api":PUBLIC_API}
+    missing: list[dict[str, str]] = []
+    if hidden or subscribers is None:
+        missing.append({"resource_type":"channel","resource_id":channel_id or "UNKNOWN","status":"HIDDEN" if hidden else "MISSING","reason":"PUBLIC_SUBSCRIBER_COUNT_HIDDEN" if hidden else "PUBLIC_SUBSCRIBER_COUNT_UNAVAILABLE"})
+    if not channel_id or not title:
+        missing.append({"resource_type":"channel","resource_id":channel_id or "UNKNOWN","status":"MISSING","reason":"PUBLIC_CHANNEL_IDENTITY_UNAVAILABLE"})
+        return None, csv_row, missing
+    record: dict[str, Any] = {"schema_name":"competitor_channel_record","schema_version":"1.0.0","created_at":collected_at,"competitor_id":deterministic_id("public_competitor",source_id,channel_id),"youtube_channel_id":channel_id,"channel_name":title,"channel_url":f"https://www.youtube.com/channel/{channel_id}","collected_at":collected_at,"subscriber_count":subscribers,"hidden_subscriber_count":hidden,"provenance":[{"source_id":source_id,"source_type":PUBLIC_API,"observed_at":collected_at}]}
+    video_count = _public_stat(statistics, "videoCount")
+    if video_count is not None:
+        record["total_video_count"] = video_count
+    return record, csv_row, missing
+
+
+def normalize_channel_reference(value: str) -> tuple[str, str]:
+    raw = _safe_text(value, "channel", 300)
+    if CHANNEL_ID_RE.fullmatch(raw):
+        return "id", raw
+    handle = raw[1:] if raw.startswith("@") else None
+    if handle and HANDLE_RE.fullmatch(handle):
+        return "handle", handle
+    parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+    host = parsed.netloc.lower().split(":", 1)[0]
+    if host not in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+        raise PublicDataError("PUBLIC_SOURCE_INVALID", "Channel source must be a public YouTube channel URL, handle, or channel ID.")
+    parts = [part for part in parsed.path.split("/") if part]
+    if len(parts) == 2 and parts[0] == "channel" and CHANNEL_ID_RE.fullmatch(parts[1]):
+        return "id", parts[1]
+    if parts and parts[0].startswith("@") and HANDLE_RE.fullmatch(parts[0][1:]):
+        return "handle", parts[0][1:]
+    raise PublicDataError("PUBLIC_SOURCE_INVALID", "Only /channel/UC... and /@handle YouTube URLs are supported.")
+
+
+class _BoundedClient:
+    def __init__(self, client: Any, budget: int, cancel_check: Callable[[], bool] | None = None):
+        self.client = client
+        self.budget = budget
+        self.cancel_check = cancel_check or (lambda: False)
+        self.requests = 0
+        self.retries = 0
+        self.pages = 0
+        self.quota_units = 0
+
+    def get(self, resource: str, **params: Any) -> dict[str, Any]:
+        if self.cancel_check():
+            raise CollectionCancelled("Collection was cancelled by the owner.")
+        if self.requests >= self.budget:
+            raise BudgetExhausted("The owner request budget was reached.")
+        for attempt in range(2):
+            if self.requests >= self.budget:
+                raise BudgetExhausted("The owner request budget was reached.")
+            self.requests += 1
+            self.quota_units += 100 if resource == "search" else 1
+            try:
+                return self.client.get(resource, **params)
+            except Exception as exc:
+                if attempt == 0 and bool(getattr(exc, "retryable", False)) and self.requests < self.budget:
+                    self.retries += 1
+                    continue
+                raise
+        raise RuntimeError("bounded request failed")
+
+
+class PublicDataManager:
+    """File-backed, owner-triggered public-data registry and snapshot service."""
+
+    def __init__(
+        self,
+        root: Path | str,
+        *,
+        credential_store: CredentialStore | None = None,
+        client_factory: Callable[[str], Any] | None = None,
+        contracts: SharedContractRegistry | None = None,
+        clock: Callable[[], datetime] = utc_now,
+    ):
+        self.root = Path(root).resolve() / "public_research_data"
+        self.credential_store = credential_store or WindowsCredentialStore()
+        self.client_factory = client_factory
+        self.contracts = contracts or SharedContractRegistry()
+        self.clock = clock
+        self._cancel_events: dict[str, threading.Event] = {}
+
+    @property
+    def sources_path(self) -> Path:
+        return self.root / "sources.json"
+
+    @property
+    def jobs_path(self) -> Path:
+        return self.root / "jobs.json"
+
+    @property
+    def exports_path(self) -> Path:
+        return self.root / "exports.json"
+
+    def _ensure(self) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def connection_status(self) -> dict[str, Any]:
+        try:
+            configured = bool(self.credential_store.exists())
+            store_error = ""
+        except Exception:
+            configured = False
+            store_error = "SECURE_STORE_UNAVAILABLE"
+        connection = _json(self.root / "connection.json", {})
+        usage = _json(self.root / "connection_usage.json", {})
+        return {
+            "configured": configured,
+            "ready": configured and not store_error,
+            "classification": "PUBLIC_YOUTUBE_DATA",
+            "dataset_access": "PUBLIC",
+            "connection_id": connection.get("connection_id"),
+            "request_count": int(usage.get("request_count", 0) or 0),
+            "quota_units": int(usage.get("quota_units", 0) or 0),
+            "last_used_at": usage.get("last_used_at"),
+            "store_error": store_error,
+        }
+
+    def save_connection(self, api_key: str) -> dict[str, Any]:
+        if not isinstance(api_key, str) or not api_key.strip() or len(api_key.strip()) > 300:
+            raise PublicDataError("PUBLIC_CREDENTIAL_INVALID", "A non-empty public API key is required.")
+        try:
+            self.credential_store.save(api_key.strip())
+        except CredentialStoreError as exc:
+            raise PublicDataError("PUBLIC_CREDENTIAL_STORE_FAILED", "The Research secure credential store rejected the key.", 500) from exc
+        self._ensure()
+        timestamp = iso(self.clock())
+        existing = _json(self.root / "connection.json", {})
+        connection = self.contracts.validate("data_connection_reference", {
+            "schema_name": "data_connection_reference",
+            "schema_version": CONTRACT_VERSION,
+            "connection_id": existing.get("connection_id") or deterministic_id("public_connection", "youtube_data_api"),
+            "connection_type": "PUBLIC_YOUTUBE_DATA",
+            "studio_channel_ids": [],
+            "authorized_account_scope": "PUBLIC_YOUTUBE_DATA_API",
+            "authorization_classification": "PUBLIC_NO_AUTHORIZATION",
+            "status": "ACTIVE",
+            "created_at": existing.get("created_at") or timestamp,
+            "validated_at": timestamp,
+            "revoked_at": None,
+        })
+        atomic_write_json(self.root / "connection.json", connection)
+        return self.connection_status()
+
+    def revoke_connection(self) -> dict[str, Any]:
+        try:
+            self.credential_store.delete()
+        except Exception as exc:
+            raise PublicDataError("PUBLIC_CREDENTIAL_REVOKE_FAILED", "The Research secure credential could not be revoked.", 500) from exc
+        existing = _json(self.root / "connection.json", {})
+        if existing:
+            timestamp = iso(self.clock())
+            existing.update({"status": "PERMISSION_REVOKED", "validated_at": None, "revoked_at": timestamp})
+            self.contracts.validate("data_connection_reference", existing)
+            atomic_write_json(self.root / "connection.json", existing)
+        return self.connection_status()
+
+    def _read_secret(self) -> str:
+        try:
+            return self.credential_store.read_value()
+        except Exception as exc:
+            raise PublicDataError("PUBLIC_API_CONFIGURATION_REQUIRED", "Configure the Research public API credential before this action.", 409) from exc
+
+    def _client(self, client: Any | None = None) -> Any:
+        if client is not None:
+            return client
+        if self.client_factory is None:
+            from ..shared.youtube_api.client import YouTubeApiClient
+            return YouTubeApiClient(self._read_secret(), retry_policy=RetryPolicy(max_attempts=1))
+        return self.client_factory(self._read_secret())
+
+    def _record_connection_usage(self, api: _BoundedClient) -> None:
+        self._ensure()
+        current = _json(self.root / "connection_usage.json", {})
+        current.update({
+            "request_count": int(current.get("request_count", 0) or 0) + api.requests,
+            "quota_units": int(current.get("quota_units", 0) or 0) + api.quota_units,
+            "last_used_at": iso(self.clock()),
+        })
+        atomic_write_json(self.root / "connection_usage.json", current)
+
+    def list_sources(self) -> list[dict[str, Any]]:
+        return list(_json(self.sources_path, []))
+
+    def _write_sources(self, values: list[dict[str, Any]]) -> None:
+        self._ensure()
+        atomic_write_json(self.sources_path, values)
+
+    def register_source(self, payload: Mapping[str, Any], *, client: Any | None = None) -> dict[str, Any]:
+        mode = str(payload.get("source_mode", "")).strip().upper()
+        label = _safe_text(payload.get("label", ""), "label", 120)
+        now = iso(self.clock())
+        sources = self.list_sources()
+        if mode == "CHANNEL":
+            kind, token = normalize_channel_reference(str(payload.get("channel", "")))
+            if kind == "id":
+                channel_id = token
+            else:
+                api = _BoundedClient(self._client(client), 1)
+                try:
+                    response = api.get("channels", part="snippet", forHandle=token, maxResults=1)
+                finally:
+                    self._record_connection_usage(api)
+                items = response.get("items", [])
+                channel_id = str(items[0].get("id", "")) if items else ""
+                if not CHANNEL_ID_RE.fullmatch(channel_id):
+                    raise PublicDataError("PUBLIC_SOURCE_UNRESOLVED", "The public handle could not be resolved to a channel ID.", 404)
+            source_id = deterministic_id("public_source", "CHANNEL", channel_id)
+            record = {
+                "source_id": source_id, "source_mode": mode, "label": label,
+                "canonical_channel_id": channel_id, "canonical_query": None,
+                "region_code": None, "relevance_language": None, "result_target": None,
+                "shared_channel_reference": self.contracts.validate("shared_channel_reference", {
+                    "schema_name": "shared_channel_reference",
+                    "schema_version": CONTRACT_VERSION,
+                    "studio_channel_id": source_id,
+                    "channel_id": source_id,
+                    "external_youtube_channel_id": channel_id,
+                    "display_name": label,
+                    "channel_classification": "COMPETITOR_CHANNEL",
+                    "market": None,
+                    "language": None,
+                    "owning_domain": "research-system",
+                    "lifecycle_status": "ACTIVE",
+                    "created_at": now,
+                    "validated_at": now,
+                }),
+            }
+        elif mode == "MARKET_QUERY":
+            query = re.sub(r"\s+", " ", _safe_text(payload.get("query", ""), "query", 240))
+            region = str(payload.get("region_code", "US") or "US").strip().upper()
+            language = str(payload.get("relevance_language", "en") or "en").strip().lower()
+            target = int(payload.get("result_target", 10) or 10)
+            if not re.fullmatch(r"[A-Z]{2}", region) or not re.fullmatch(r"[a-z]{2}", language) or not 1 <= target <= 50:
+                raise PublicDataError("PUBLIC_SOURCE_INVALID", "Region, language, or bounded result target is invalid.")
+            source_id = deterministic_id("public_source", "MARKET_QUERY", query.casefold(), region, language)
+            record = {
+                "source_id": source_id, "source_mode": mode, "label": label,
+                "canonical_channel_id": None, "canonical_query": query,
+                "region_code": region, "relevance_language": language, "result_target": target,
+                "shared_channel_reference": None,
+            }
+        else:
+            raise PublicDataError("PUBLIC_SOURCE_INVALID", "source_mode must be CHANNEL or MARKET_QUERY.")
+        if any(item.get("source_id") == source_id for item in sources):
+            raise PublicDataError("PUBLIC_SOURCE_DUPLICATE", "This canonical public source is already registered.", 409)
+        record.update({
+            "created_at": now, "updated_at": now, "active": True,
+            "collection_defaults": {"request_budget": 20, "max_pages": 5, "max_results": record.get("result_target") or 50},
+            "classification": "PUBLIC", "source_api": PUBLIC_API,
+        })
+        sources.append(record)
+        self._write_sources(sources)
+        return {"source": record}
+
+    def list_jobs(self) -> list[dict[str, Any]]:
+        return list(_json(self.jobs_path, []))
+
+    def list_datasets(self) -> list[dict[str, Any]]:
+        values = []
+        dataset_root = self.root / "datasets"
+        if not dataset_root.exists():
+            return values
+        for path in sorted(dataset_root.iterdir()):
+            manifest = path / "manifest.json"
+            if manifest.exists():
+                values.append(_json(manifest, {}))
+        return values
+
+    def dataset_detail(self, dataset_id: str) -> dict[str, Any]:
+        record = next((item for item in self.list_datasets() if item.get("dataset_id") == dataset_id), None)
+        if record is None:
+            raise PublicDataError("PUBLIC_DATASET_NOT_FOUND", "The public dataset was not found.", 404)
+        path = self.root / "datasets" / dataset_id.replace(":", "_")
+        coverage = _json(path / "coverage_report.json", {})
+        return {"manifest": record, "coverage": coverage, "files": sorted(item.name for item in path.iterdir() if item.is_file())}
+
+    def _validate_records(self, manifest: dict[str, Any], channel_rows: list[dict[str, Any]], video_rows: list[dict[str, Any]], created: str) -> None:
+        registry = SchemaRegistry.from_repository()
+        for row in channel_rows:
+            validate_instance(registry, "competitor_channel_record", row)
+        for row in video_rows:
+            validate_instance(registry, "competitor_video_record", row)
+        self.contracts.validate("dataset_manifest", manifest)
+
+    def _publish_dataset(self, *, source: dict[str, Any], job_id: str, collected_at: str, tables: dict[str, tuple[Sequence[str], Sequence[Mapping[str, Any]]]], channel_rows: list[dict[str, Any]], video_rows: list[dict[str, Any]], missing: list[str], coverage: dict[str, Any], parent_dataset_id: str | None, status: str, request_budget: int) -> tuple[dict[str, Any], dict[str, Any]]:
+        dataset_id = deterministic_id("public_dataset", source["source_id"], job_id)
+        target = self.root / "datasets" / dataset_id.replace(":", "_")
+        if target.exists():
+            raise PublicDataError("PUBLIC_DATASET_ID_COLLISION", "A public dataset with this identity already exists.", 409)
+        created = collected_at
+        files: dict[str, bytes] = {name: _csv_bytes(fields, rows) for name, (fields, rows) in tables.items()}
+        rows_by_table = {name: list(rows) for name, (_, rows) in tables.items()}
+        dates = sorted({str(row.get("published_at"))[:10] for rows in rows_by_table.values() for row in rows if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", str(row.get("published_at") or ""))})
+        snapshot_date = collected_at[:10]
+        date_range = {"start_date": dates[0] if dates else snapshot_date, "end_date": dates[-1] if dates else snapshot_date}
+        channel_ids = sorted({str(row.get("channel_id")) for rows in rows_by_table.values() for row in rows if str(row.get("channel_id") or "")})
+        if source.get("canonical_channel_id"):
+            channel_ids = [source["canonical_channel_id"]]
+        included_channels = [{"studio_channel_id": source["source_id"] if value == source.get("canonical_channel_id") else deterministic_id("public_channel", value), "channel_classification": "COMPETITOR_CHANNEL"} for value in (channel_ids or [source["source_id"]])]
+        row_count = sum(len(rows) for rows in rows_by_table.values())
+        content_material = b"".join(name.encode("utf-8") + b"\0" + files[name] for name in sorted(files))
+        missing_data = [{"category": reason, "status": "UNAVAILABLE", "reason": reason.replace("_", " ").title()} for reason in sorted(set(missing))]
+        requested = list(coverage.get("requested_categories", [])) or ["public_identity"]
+        category_keys = {
+            "channel": "channels", "channel_metadata": "channels", "channel_statistics": "channels",
+            "uploads": "playlist_items", "video_metadata": "videos", "video_statistics": "schema_valid_video_records",
+            "playlists": "playlists", "playlist_metadata": "playlists", "playlist_membership": "playlist_items",
+            "search_results": "search_results",
+        }
+        counts = coverage.get("collected_counts", {})
+        collected_categories = [name for name in requested if int(counts.get(category_keys.get(name, ""), 0) or 0) > 0]
+        manifest = self.contracts.validate("dataset_manifest", {
+            "schema_name": "dataset_manifest", "schema_version": CONTRACT_VERSION, "dataset_id": dataset_id,
+            "producing_system": "research-system", "dataset_type": "MARKET_RESEARCH_DATASET",
+            "included_channels": included_channels, "source_classifications": ["PUBLIC_YOUTUBE_DATA"], "data_access_classification": "PUBLIC",
+            "data_categories": requested, "collection_period": {"start_date": snapshot_date, "end_date": snapshot_date}, "collected_at": collected_at,
+            "data_date_range": date_range, "record_schema_id": "research_public_observation/1.0.0", "file_count": len(files) + 7,
+            "row_count": row_count, "completeness_status": "COMPLETE" if status == "COMPLETED" else "PARTIAL" if row_count else "EMPTY",
+            "freshness_status": "CURRENT", "missing_data": missing_data, "collection_job_ids": [job_id],
+            "content_sha256": sha256_bytes(content_material), "integrity_status": "VERIFIED", "data_status": "ACTIVE", "parent_dataset_id": parent_dataset_id,
+        })
+        metric_rows = rows_by_table.get("videos.csv", []) + rows_by_table.get("channels.csv", [])
+        metric_availability = []
+        for field in ("views", "likes", "comments", "subscriber_count"):
+            values = [row.get(field) for row in metric_rows if field in row]
+            metric_availability.append({"category": field, "status": "COLLECTED" if any(value is not None and value != "" for value in values) else "UNAVAILABLE", "zero_value_count": sum(1 for value in values if value == 0)})
+        shared_coverage = self.contracts.validate("coverage_report", {
+            "schema_name": "coverage_report", "schema_version": CONTRACT_VERSION, "coverage_report_id": deterministic_id("public_coverage", dataset_id),
+            "dataset_id": dataset_id, "data_access_classification": "PUBLIC", "requested_data_categories": requested,
+            "collected_data_categories": collected_categories, "unavailable_data_categories": sorted({item["category"] for item in missing_data}),
+            "unsupported_data_categories": [], "permission_failures": [],
+            "partial_collections": ([{"category": "request_budget", "reason": "The bounded request budget ended before all requested pages were collected."}] if coverage.get("budget_exhausted") else []),
+            "channel_coverage": [{"studio_channel_id": item["studio_channel_id"], "video_count": len(rows_by_table.get("videos.csv", [])), "date_range": date_range, "row_count": row_count} for item in included_channels],
+            "row_count": row_count, "freshness_status": "CURRENT", "metric_availability": metric_availability,
+            "warnings": (["Hidden or unavailable public values remain missing and are not zero."] if missing_data else []), "collection_errors": [], "created_at": collected_at,
+        })
+        connection = _json(self.root / "connection.json", {})
+        resumable = status in {"PARTIAL", "CANCELLED"}
+        checkpoint = f"checkpoints/{job_id}.json" if resumable else None
+        job_contract = self.contracts.validate("collection_job_record", {
+            "schema_name": "collection_job_record", "schema_version": CONTRACT_VERSION, "collection_job_id": job_id, "owner_system": "research-system",
+            "connection_ids": [connection.get("connection_id") or deterministic_id("public_connection", "youtube_data_api")],
+            "selected_studio_channel_ids": [item["studio_channel_id"] for item in included_channels], "cohort_id": source["source_id"],
+            "requested_date_range": {"start_date": snapshot_date, "end_date": snapshot_date}, "requested_data_categories": requested,
+            "collection_mode": "FULL", "include_comments": False, "lifecycle_status": status, "created_at": collected_at,
+            "started_at": collected_at, "completed_at": collected_at, "checkpoint_reference": checkpoint,
+            "quota_report": {"status": "PARTIAL_QUOTA" if status == "PARTIAL" else "WITHIN_LIMIT", "units_requested": request_budget, "units_consumed": int(coverage.get("quota_units", 0)), "partial_result": resumable},
+            "failure_summary": "Collection was cancelled by the owner." if status == "CANCELLED" else "Public resources were unavailable or the request budget ended." if status == "PARTIAL" else None, "result_dataset_ids": [dataset_id],
+        })
+        self._validate_records(manifest, channel_rows, video_rows, created)
+        files["manifest.json"] = json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8") + b"\n"
+        files["coverage_report.json"] = json.dumps(shared_coverage, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8") + b"\n"
+        files["collection_job.json"] = json.dumps(job_contract, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8") + b"\n"
+        files["collection_technical.json"] = json.dumps(coverage, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8") + b"\n"
+        files["data_dictionary.csv"] = _csv_bytes(["table", "field", "meaning"], [{"table": name, "field": field, "meaning": "Public observation or explicit missing value."} for name, (fields, _) in tables.items() for field in fields])
+        files["missing_data.csv"] = _csv_bytes(["resource_type", "resource_id", "status", "reason"], coverage.get("missing_rows", []))
+        files["checksums.sha256"] = b""
+        checks = [f"{hashlib.sha256(files[name]).hexdigest()}  {name}" for name in sorted(files) if name != "checksums.sha256"]
+        files["checksums.sha256"] = ("\n".join(checks) + "\n").encode("utf-8")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp = Path(tempfile.mkdtemp(prefix=dataset_id.replace(":", "_") + ".", dir=str(target.parent)))
+        try:
+            for name, content in files.items():
+                atomic_write_bytes(temp / name, content)
+            os.replace(temp, target)
+        except Exception:
+            shutil.rmtree(temp, ignore_errors=True)
+            raise
+        if checkpoint:
+            atomic_write_json(self.root / checkpoint, {"job_id": job_id, "source_id": source["source_id"], "request_budget": request_budget, "resume_authorized": True})
+        return manifest, job_contract
+
+    def _channel_collection(self, api: _BoundedClient, source: dict[str, Any], max_pages: int, max_results: int, cancel_check: Callable[[], bool]) -> tuple[dict[str, tuple[Sequence[str], Sequence[Mapping[str, Any]]]], list[dict[str, Any]], list[dict[str, Any]], list[str], dict[str, Any]]:
+        collected_at = iso(self.clock())
+        cid = source["canonical_channel_id"]
+        channel_response = api.get("channels", part="snippet,statistics,contentDetails", id=cid, maxResults=1)
+        items = channel_response.get("items", [])
+        if not items:
+            raise PublicDataError("PUBLIC_CHANNEL_UNAVAILABLE", "The public channel was not returned by the official API.", 404)
+        channel = items[0]
+        uploads = str(channel.get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads") or "")
+        playlist_items: list[dict[str, Any]] = []
+        token = None
+        seen_tokens: set[str] = set()
+        budget_exhausted = False
+        for _ in range(max_pages):
+            try:
+                response = api.get("playlistItems", part="snippet,contentDetails", playlistId=uploads, maxResults=min(50, max_results), pageToken=token)
+            except BudgetExhausted:
+                budget_exhausted = True
+                break
+            api.pages += 1
+            playlist_items.extend(response.get("items", []))
+            token = response.get("nextPageToken")
+            if not token or len(playlist_items) >= max_results:
+                break
+            if token in seen_tokens:
+                budget_exhausted = True
+                break
+            seen_tokens.add(token)
+        playlist_items = playlist_items[:max_results]
+        video_ids = list(dict.fromkeys(str(item.get("contentDetails", {}).get("videoId", "")) for item in playlist_items if item.get("contentDetails", {}).get("videoId")))[:max_results]
+        videos_payload: list[dict[str, Any]] = []
+        for index in range(0, len(video_ids), 50):
+            try:
+                response = api.get("videos", part="snippet,contentDetails,statistics", id=",".join(video_ids[index:index + 50]))
+            except BudgetExhausted:
+                budget_exhausted = True
+                break
+            videos_payload.extend(response.get("items", []))
+        playlists: list[dict[str, Any]] = []
+        playlist_memberships: list[dict[str, Any]] = []
+        playlist_token = None
+        playlist_seen_tokens: set[str] = set()
+        for _ in range(max_pages):
+            try:
+                response = api.get("playlists", part="snippet,contentDetails", channelId=cid, maxResults=min(50, max_results), pageToken=playlist_token)
+            except BudgetExhausted:
+                budget_exhausted = True
+                break
+            api.pages += 1
+            playlists.extend(response.get("items", []))
+            playlist_token = response.get("nextPageToken")
+            if not playlist_token or len(playlists) >= max_results:
+                break
+            if playlist_token in playlist_seen_tokens:
+                budget_exhausted = True
+                break
+            playlist_seen_tokens.add(playlist_token)
+        playlists = playlists[:max_results]
+        for playlist in playlists:
+            playlist_id = str(playlist.get("id") or "")
+            if not playlist_id:
+                continue
+            try:
+                response = api.get("playlistItems", part="snippet,contentDetails", playlistId=playlist_id, maxResults=min(50, max_results))
+            except BudgetExhausted:
+                budget_exhausted = True
+                break
+            playlist_memberships.extend(response.get("items", []))
+        returned = {str(item.get("id")): item for item in videos_payload}
+        missing_rows = [{"resource_type": "video", "resource_id": video_id, "status": "UNAVAILABLE", "reason": "DELETED_OR_PRIVATE"} for video_id in video_ids if video_id not in returned]
+        channel_stats = channel.get("statistics", {})
+        channel_record = {
+            "schema_name": "competitor_channel_record", "schema_version": "1.0.0", "created_at": collected_at,
+            "competitor_id": source["source_id"], "youtube_channel_id": cid, "channel_name": channel.get("snippet", {}).get("title") or cid,
+            "channel_url": f"https://www.youtube.com/channel/{cid}", "collected_at": collected_at,
+            "subscriber_count": None if channel_stats.get("hiddenSubscriberCount") else _public_stat(channel_stats, "subscriberCount"),
+            "hidden_subscriber_count": bool(channel_stats.get("hiddenSubscriberCount", False)),
+            "provenance": [{"source_id": source["source_id"], "source_type": PUBLIC_API, "observed_at": collected_at}],
+        }
+        total_video_count = _public_stat(channel_stats, "videoCount")
+        if total_video_count is not None:
+            channel_record["total_video_count"] = total_video_count
+        if channel_record["hidden_subscriber_count"]:
+            missing_rows.append({"resource_type": "channel", "resource_id": cid, "status": "HIDDEN", "reason": "PUBLIC_SUBSCRIBER_COUNT_HIDDEN"})
+        elif channel_record["subscriber_count"] is None:
+            missing_rows.append({"resource_type": "channel", "resource_id": cid, "status": "MISSING", "reason": "PUBLIC_SUBSCRIBER_COUNT_UNAVAILABLE"})
+        video_records: list[dict[str, Any]] = []
+        video_csv: list[dict[str, Any]] = []
+        for item in videos_payload:
+            record, csv_row, row_missing = _video_observation(item, cid, collected_at)
+            video_csv.append(csv_row)
+            missing_rows.extend(row_missing)
+            if record is not None:
+                video_records.append(record)
+        channel_csv = [{"channel_id": cid, "title": channel_record["channel_name"], "published_at": channel.get("snippet", {}).get("publishedAt", ""), "subscriber_count": channel_record["subscriber_count"], "subscriber_state": "HIDDEN" if channel_record["hidden_subscriber_count"] else "PUBLIC_OR_MISSING", "view_count": _public_stat(channel_stats, "viewCount"), "video_count": channel_record.get("total_video_count"), "collected_at": channel_record["collected_at"], "source_api": PUBLIC_API}]
+        membership_rows: list[dict[str, Any]] = []
+        membership_keys: set[tuple[str, str, int | None]] = set()
+        for item in [*playlist_items, *playlist_memberships]:
+            playlist_id = str(item.get("snippet", {}).get("playlistId") or uploads)
+            video_id = str(item.get("contentDetails", {}).get("videoId") or "")
+            position = _safe_int(item.get("snippet", {}).get("position"))
+            key = (playlist_id, video_id, position)
+            if not video_id or key in membership_keys:
+                continue
+            membership_keys.add(key)
+            membership_rows.append({"playlist_id": playlist_id, "video_id": video_id, "position": position, "collected_at": collected_at, "source_api": PUBLIC_API})
+        tables = {
+            "sources.csv": (["source_id", "source_mode", "label", "canonical_channel_id", "canonical_query", "region_code", "relevance_language"], [source]),
+            "channels.csv": (list(channel_csv[0].keys()), channel_csv),
+            "channel_statistics_snapshots.csv": (["snapshot_at", "channel_id", "subscriber_count", "view_count", "video_count", "subscriber_state", "source_api"], [{"snapshot_at": channel_record["collected_at"], "channel_id": cid, "subscriber_count": channel_record["subscriber_count"], "view_count": _public_stat(channel_stats, "viewCount"), "video_count": channel_record["total_video_count"], "subscriber_state": "HIDDEN" if channel_record["hidden_subscriber_count"] else "PUBLIC_OR_MISSING", "source_api": PUBLIC_API}]),
+            "videos.csv": (list(video_csv[0].keys()) if video_csv else ["video_id", "channel_id", "title", "published_at", "duration_seconds", "views", "likes", "comments", "thumbnail_url", "collected_at", "source_api"], video_csv),
+            "video_statistics_snapshots.csv": (["snapshot_at", "video_id", "views", "likes", "comments", "source_api"], [{"snapshot_at": row["collected_at"], "video_id": row["video_id"], "views": row["public_metrics"]["views"], "likes": row["public_metrics"]["likes"], "comments": row["public_metrics"]["comments"], "source_api": PUBLIC_API} for row in video_records]),
+            "playlists.csv": (["playlist_id", "channel_id", "title", "published_at", "item_count", "collected_at", "source_api"], [{"playlist_id": str(item.get("id") or ""), "channel_id": cid, "title": str(item.get("snippet", {}).get("title") or ""), "published_at": str(item.get("snippet", {}).get("publishedAt") or ""), "item_count": _safe_int(item.get("contentDetails", {}).get("itemCount")), "collected_at": collected_at, "source_api": PUBLIC_API} for item in playlists if item.get("id")]),
+            "playlist_items.csv": (["playlist_id", "video_id", "position", "collected_at", "source_api"], membership_rows),
+        }
+        coverage = {"schema_name": "public_coverage_report", "schema_version": "1.0.0", "source_id": source["source_id"], "dataset_access": "PUBLIC", "requested_categories": ["channel", "channel_statistics", "uploads", "video_metadata", "video_statistics", "playlists", "playlist_membership"], "not_requested_categories": ["comments", "media", "captions", "transcripts", "private_analytics"], "collected_counts": {"channels": 1, "videos": len(video_csv), "schema_valid_video_records": len(video_records), "playlists": len(playlists), "playlist_items": len(membership_rows)}, "missing_counts": {"unavailable_values": len(missing_rows)}, "pagination_complete": bool(token is None and playlist_token is None and not budget_exhausted), "budget_exhausted": budget_exhausted, "snapshot_at": channel_record["collected_at"], "api_freshness": channel_record["collected_at"], "official_request_count": api.requests, "quota_units": api.quota_units, "retry_count": api.retries, "pages": api.pages, "missing_rows": missing_rows}
+        return tables, [channel_record], video_records, [row["reason"] for row in missing_rows], coverage
+
+    def _search_collection(self, api: _BoundedClient, source: dict[str, Any], max_pages: int, max_results: int) -> tuple[dict[str, tuple[Sequence[str], Sequence[Mapping[str, Any]]]], list[dict[str, Any]], list[dict[str, Any]], list[str], dict[str, Any]]:
+        collected_at = iso(self.clock())
+        results: list[dict[str, Any]] = []
+        token = None
+        seen_tokens: set[str] = set()
+        budget_exhausted = False
+        for _ in range(max_pages):
+            try:
+                payload = api.get("search", part="snippet", q=source["canonical_query"], order="relevance", regionCode=source["region_code"], relevanceLanguage=source["relevance_language"], maxResults=min(50, max_results), pageToken=token)
+            except BudgetExhausted:
+                budget_exhausted = True
+                break
+            api.pages += 1
+            results.extend(payload.get("items", []))
+            token = payload.get("nextPageToken")
+            if not token or len(results) >= max_results:
+                break
+            if token in seen_tokens:
+                budget_exhausted = True
+                break
+            seen_tokens.add(token)
+        results = results[:max_results]
+        video_ids = [str(item.get("id", {}).get("videoId", "")) for item in results if item.get("id", {}).get("videoId")]
+        videos: list[dict[str, Any]] = []
+        try:
+            if video_ids:
+                videos = api.get("videos", part="snippet,statistics,contentDetails", id=",".join(video_ids[:50])).get("items", [])
+        except BudgetExhausted:
+            budget_exhausted = True
+        channel_ids = list(dict.fromkeys(
+            str(item.get("id", {}).get("channelId") or item.get("snippet", {}).get("channelId") or "")
+            for item in results
+            if item.get("id", {}).get("channelId") or item.get("snippet", {}).get("channelId")
+        ))[:50]
+        channel_payload: list[dict[str, Any]] = []
+        try:
+            if channel_ids:
+                channel_payload = api.get("channels", part="snippet,statistics", id=",".join(channel_ids)).get("items", [])
+        except BudgetExhausted:
+            budget_exhausted = True
+        playlist_ids = list(dict.fromkeys(str(item.get("id", {}).get("playlistId") or "") for item in results if item.get("id", {}).get("playlistId")))[:50]
+        playlist_payload: list[dict[str, Any]] = []
+        try:
+            if playlist_ids:
+                playlist_payload = api.get("playlists", part="snippet,contentDetails", id=",".join(playlist_ids)).get("items", [])
+        except BudgetExhausted:
+            budget_exhausted = True
+        video_records: list[dict[str, Any]] = []
+        video_csv: list[dict[str, Any]] = []
+        missing_rows: list[dict[str, str]] = []
+        for item in videos:
+            record, csv_row, row_missing = _video_observation(item, "", collected_at)
+            video_csv.append(csv_row)
+            missing_rows.extend(row_missing)
+            if record is not None:
+                video_records.append(record)
+        returned_ids = {row["video_id"] for row in video_csv}
+        for video_id in video_ids:
+            if video_id not in returned_ids:
+                missing_rows.append({"resource_type": "video", "resource_id": video_id, "status": "UNAVAILABLE", "reason": "DELETED_OR_PRIVATE"})
+        channel_records: list[dict[str, Any]] = []
+        channel_csv: list[dict[str, Any]] = []
+        for item in channel_payload:
+            record, csv_row, row_missing = _channel_observation(item, source["source_id"], collected_at)
+            channel_csv.append(csv_row)
+            missing_rows.extend(row_missing)
+            if record is not None:
+                channel_records.append(record)
+        returned_channel_ids = {row["channel_id"] for row in channel_csv}
+        for channel_id in channel_ids:
+            if channel_id not in returned_channel_ids:
+                missing_rows.append({"resource_type":"channel","resource_id":channel_id,"status":"UNAVAILABLE","reason":"PUBLIC_CHANNEL_UNAVAILABLE"})
+        playlist_rows = [{"playlist_id":str(item.get("id") or ""),"channel_id":str(item.get("snippet",{}).get("channelId") or ""),"title":str(item.get("snippet",{}).get("title") or ""),"published_at":str(item.get("snippet",{}).get("publishedAt") or ""),"item_count":_safe_int(item.get("contentDetails",{}).get("itemCount")),"collected_at":collected_at,"source_api":PUBLIC_API} for item in playlist_payload if item.get("id")]
+        search_rows=[{"result_position":index+1,"resource_type":str(item.get("id",{}).get("kind") or "video"),"resource_id":str(item.get("id",{}).get("videoId") or item.get("id",{}).get("channelId") or item.get("id",{}).get("playlistId") or ""),"title":str(item.get("snippet",{}).get("title") or ""),"channel_id":str(item.get("snippet",{}).get("channelId") or ""),"published_at":str(item.get("snippet",{}).get("publishedAt") or ""),"thumbnail_url":str((item.get("snippet",{}).get("thumbnails") or {}).get("default",{}).get("url") or ""),"collected_at":collected_at,"source_api":PUBLIC_API} for index,item in enumerate(results)]
+        tables={"sources.csv":(["source_id","source_mode","label","canonical_channel_id","canonical_query","region_code","relevance_language"],[source]),"search_results.csv":(list(search_rows[0].keys()) if search_rows else ["result_position","resource_type","resource_id","title","channel_id","published_at","thumbnail_url","collected_at","source_api"],search_rows),"channels.csv":(list(channel_csv[0].keys()) if channel_csv else ["channel_id","title","published_at","subscriber_count","subscriber_state","view_count","video_count","collected_at","source_api"],channel_csv),"videos.csv":(list(video_csv[0].keys()) if video_csv else ["video_id","channel_id","title","published_at","duration_seconds","views","likes","comments","thumbnail_url","collected_at","source_api"],video_csv),"video_statistics_snapshots.csv":(["snapshot_at","video_id","views","likes","comments","source_api"],[{"snapshot_at":r["collected_at"],"video_id":r["video_id"],"views":r["public_metrics"]["views"],"likes":r["public_metrics"]["likes"],"comments":r["public_metrics"]["comments"],"source_api":PUBLIC_API} for r in video_records]),"playlists.csv":(list(playlist_rows[0].keys()) if playlist_rows else ["playlist_id","channel_id","title","published_at","item_count","collected_at","source_api"],playlist_rows)}
+        coverage={"schema_name":"public_coverage_report","schema_version":"1.0.0","source_id":source["source_id"],"dataset_access":"PUBLIC","requested_categories":["search_results","channel_metadata","channel_statistics","video_metadata","video_statistics","playlist_metadata"],"not_requested_categories":["comments","playlist_membership","media","captions","transcripts","private_analytics"],"collected_counts":{"search_results":len(search_rows),"channels":len(channel_csv),"schema_valid_channel_records":len(channel_records),"videos":len(video_csv),"schema_valid_video_records":len(video_records),"playlists":len(playlist_rows)},"missing_counts":{"unavailable_values":len(missing_rows)},"pagination_complete":bool(token is None and not budget_exhausted),"budget_exhausted":budget_exhausted,"snapshot_at":collected_at,"api_freshness":collected_at,"official_request_count":api.requests,"quota_units":api.quota_units,"retry_count":api.retries,"pages":api.pages,"missing_rows":missing_rows}
+        return tables, channel_records, video_records, [row["reason"] for row in missing_rows], coverage
+
+    def _job_state_contract(self, source: dict[str, Any], job_id: str, started: datetime, status: str, budget: int, *, requests: int = 0, failure: str | None = None) -> dict[str, Any]:
+        timestamp = iso(started)
+        categories = ["channel", "channel_statistics", "uploads", "video_metadata", "video_statistics", "playlists", "playlist_membership"] if source["source_mode"] == "CHANNEL" else ["search_results", "video_metadata", "video_statistics"]
+        connection = _json(self.root / "connection.json", {})
+        return self.contracts.validate("collection_job_record", {
+            "schema_name":"collection_job_record","schema_version":CONTRACT_VERSION,"collection_job_id":job_id,"owner_system":"research-system",
+            "connection_ids":[connection.get("connection_id") or deterministic_id("public_connection", "youtube_data_api")],"selected_studio_channel_ids":[source["source_id"]],"cohort_id":source["source_id"],
+            "requested_date_range":{"start_date":timestamp[:10],"end_date":timestamp[:10]},"requested_data_categories":categories,"collection_mode":"FULL","include_comments":False,
+            "lifecycle_status":status,"created_at":timestamp,"started_at":timestamp,"completed_at":iso(self.clock()) if status in {"FAILED","CANCELLED"} else None,"checkpoint_reference":None,
+            "quota_report":{"status":"UNKNOWN" if status == "FAILED" else "WITHIN_LIMIT","units_requested":budget,"units_consumed":requests,"partial_result":False},
+            "failure_summary":failure,"result_dataset_ids":[],
+        })
+
+    def collect(self, source_id: str, *, request_budget: int | None = None, max_pages: int | None = None, max_results: int | None = None, client: Any | None = None, cancel_check: Callable[[], bool] | None = None) -> dict[str, Any]:
+        source = next((item for item in self.list_sources() if item.get("source_id") == source_id), None)
+        if source is None:
+            raise PublicDataError("PUBLIC_SOURCE_NOT_FOUND", "The public source was not found.", 404)
+        try:
+            budget = int(request_budget or source["collection_defaults"]["request_budget"])
+            pages = int(max_pages or source["collection_defaults"]["max_pages"])
+            results = int(max_results or source["collection_defaults"]["max_results"])
+        except (TypeError, ValueError) as exc:
+            raise PublicDataError("PUBLIC_COLLECTION_LIMIT_INVALID", "Collection limits must be whole numbers.") from exc
+        if not 1 <= budget <= 100 or not 1 <= pages <= 50 or not 1 <= results <= 50:
+            raise PublicDataError("PUBLIC_COLLECTION_LIMIT_INVALID", "Collection limits are outside the bounded range.")
+        started = self.clock()
+        job_id = generated_run_id("public_collection", started)
+        cancel_event = threading.Event()
+        self._cancel_events[job_id] = cancel_event
+        combined_cancel = lambda: cancel_event.is_set() or bool(cancel_check and cancel_check())
+        api = _BoundedClient(self._client(client), budget, combined_cancel)
+        running_contract = self._job_state_contract(source, job_id, started, "RUNNING", budget)
+        self._write_job({"job_id":job_id,"source_id":source_id,"source_label":source["label"],"source_mode":source["source_mode"],"collection_type":"PUBLIC_SNAPSHOT","status":"RUNNING","requested_categories":running_contract["requested_data_categories"],"request_budget":budget,"max_pages":pages,"max_results":results,"official_request_count":0,"quota_units":0,"retry_count":0,"pages":0,"resource_counts":{},"started_at":iso(started),"completed_at":None,"resumable":False,"result_dataset_id":None,"failure_summary":"","contract":running_contract})
+        parent = next((item.get("result_dataset_id") for item in reversed(self.list_jobs()) if item.get("source_id") == source_id and item.get("result_dataset_id")), None)
+        try:
+            if source["source_mode"] == "CHANNEL":
+                tables, channels, videos, missing, coverage = self._channel_collection(api, source, pages, results, combined_cancel)
+            else:
+                tables, channels, videos, missing, coverage = self._search_collection(api, source, pages, results)
+            status = "PARTIAL" if coverage["budget_exhausted"] or missing else "COMPLETED"
+        except (BudgetExhausted, CollectionCancelled) as exc:
+            categories = running_contract["requested_data_categories"]
+            tables, channels, videos, missing, coverage = ({"sources.csv": (["source_id"], [source])}, [], [], ["COLLECTION_CANCELLED" if isinstance(exc, CollectionCancelled) else "REQUEST_BUDGET_EXHAUSTED"], {"schema_name":"public_coverage_report","schema_version":"1.0.0","source_id":source_id,"dataset_access":"PUBLIC","requested_categories":categories,"collected_counts":{},"missing_counts":{"collection_stopped":1},"pagination_complete":False,"budget_exhausted":isinstance(exc,BudgetExhausted),"snapshot_at":iso(self.clock()),"api_freshness":iso(self.clock()),"official_request_count":api.requests,"quota_units":api.quota_units,"retry_count":api.retries,"pages":api.pages,"missing_rows":[]})
+            status = "CANCELLED" if isinstance(exc, CollectionCancelled) else "PARTIAL"
+        except PublicDataError as exc:
+            failed_contract = self._job_state_contract(source, job_id, started, "FAILED", budget, requests=api.quota_units, failure=exc.message)
+            self._write_job({"job_id":job_id,"source_id":source_id,"source_label":source["label"],"source_mode":source["source_mode"],"collection_type":"PUBLIC_SNAPSHOT","status":"FAILED","requested_categories":failed_contract["requested_data_categories"],"request_budget":budget,"max_pages":pages,"max_results":results,"official_request_count":api.requests,"quota_units":api.quota_units,"retry_count":api.retries,"pages":api.pages,"started_at":iso(started),"completed_at":iso(self.clock()),"resumable":False,"result_dataset_id":None,"failure_summary":exc.message,"contract":failed_contract})
+            raise
+        except Exception as exc:
+            failed_contract = self._job_state_contract(source, job_id, started, "FAILED", budget, requests=api.quota_units, failure="The official public collection failed safely.")
+            self._write_job({"job_id":job_id,"source_id":source_id,"source_label":source["label"],"source_mode":source["source_mode"],"collection_type":"PUBLIC_SNAPSHOT","status":"FAILED","requested_categories":failed_contract["requested_data_categories"],"request_budget":budget,"max_pages":pages,"max_results":results,"official_request_count":api.requests,"quota_units":api.quota_units,"retry_count":api.retries,"pages":api.pages,"started_at":iso(started),"completed_at":iso(self.clock()),"resumable":False,"result_dataset_id":None,"failure_summary":"The official public collection failed safely.","contract":failed_contract})
+            raise PublicDataError("PUBLIC_COLLECTION_FAILED", "The public collection failed safely without publishing a dataset.", 502) from exc
+        finally:
+            self._record_connection_usage(api)
+            self._cancel_events.pop(job_id, None)
+        collected_at = coverage["snapshot_at"]
+        manifest, job_contract = self._publish_dataset(source=source, job_id=job_id, collected_at=collected_at, tables=tables, channel_rows=channels, video_rows=videos, missing=missing, coverage=coverage, parent_dataset_id=parent, status=status, request_budget=budget)
+        job = {"job_id":job_id,"source_id":source_id,"source_label":source["label"],"source_mode":source["source_mode"],"collection_type":"PUBLIC_SNAPSHOT","status":status,"requested_categories":coverage["requested_categories"],"request_budget":budget,"max_pages":pages,"max_results":results,"official_request_count":api.requests,"quota_units":api.quota_units,"retry_count":api.retries,"pages":api.pages,"resource_counts":coverage["collected_counts"],"started_at":iso(started),"completed_at":iso(self.clock()),"resumable":status in {"PARTIAL","CANCELLED"},"result_dataset_id":manifest["dataset_id"],"failure_summary":"Collection was cancelled by the owner." if status == "CANCELLED" else "Public resources were unavailable or the request budget ended." if status == "PARTIAL" else "","contract":job_contract}
+        self._write_job(job)
+        return {"job": job, "dataset": self.dataset_detail(manifest["dataset_id"])}
+
+    def _write_job(self, job: dict[str, Any]) -> None:
+        jobs = self.list_jobs()
+        jobs = [item for item in jobs if item.get("job_id") != job.get("job_id")]
+        jobs.append(job)
+        self._ensure()
+        atomic_write_json(self.jobs_path, jobs)
+
+    def cancel(self, job_id: str) -> dict[str, Any]:
+        event = self._cancel_events.get(job_id)
+        if event is None:
+            raise PublicDataError("PUBLIC_COLLECTION_NOT_RUNNING", "The collection is not currently running.", 409)
+        event.set()
+        return {"job_id": job_id, "cancellation_requested": True}
+
+    def resume(self, job_id: str, *, client: Any | None = None) -> dict[str, Any]:
+        job = next((item for item in self.list_jobs() if item.get("job_id") == job_id), None)
+        if job is None or not job.get("resumable"):
+            raise PublicDataError("PUBLIC_COLLECTION_NOT_RESUMABLE", "The collection has no owner-resumable checkpoint.", 409)
+        checkpoint = _json(self.root / "checkpoints" / f"{job_id}.json", {})
+        if not checkpoint.get("resume_authorized") or checkpoint.get("source_id") != job.get("source_id"):
+            raise PublicDataError("PUBLIC_COLLECTION_CHECKPOINT_INVALID", "The collection checkpoint is unavailable or invalid.", 409)
+        return self.collect(job["source_id"], request_budget=job["request_budget"], max_pages=job.get("max_pages"), max_results=job.get("max_results"), client=client)
+
+    def export(self, dataset_ids: Sequence[str]) -> dict[str, Any]:
+        selected = list(dict.fromkeys(str(item) for item in dataset_ids if str(item).strip()))
+        if not selected:
+            raise PublicDataError("PUBLIC_EXPORT_SELECTION_REQUIRED", "Select at least one public dataset.")
+        details = [self.dataset_detail(item) for item in selected]
+        export_id = deterministic_id("public_export", *selected)
+        existing = next((item for item in _json(self.exports_path, []) if item.get("export_id") == export_id), None)
+        if existing:
+            return existing
+        created = iso(self.clock())
+        files: dict[str, bytes] = {}
+        for detail in details:
+            dataset_id = detail["manifest"]["dataset_id"]
+            dataset_root = self.root / "datasets" / dataset_id.replace(":", "_")
+            prefix = "" if len(details) == 1 else f"datasets/{dataset_id.replace(':', '_')}/"
+            for name in detail["files"]:
+                if name == "checksums.sha256":
+                    continue
+                export_name = prefix + ("dataset_manifest.json" if name == "manifest.json" else name)
+                files[export_name] = (dataset_root / name).read_bytes()
+        guide = """# Research Public Data Pack\n\nValues are public observations collected at recorded timestamps through the official YouTube Data API. Search result order is a snapshot, not proof of total demand. Hidden or missing public statistics are not zero. Competitor-private metrics are unavailable. This pack contains no automatic analysis, scoring, or recommendation. Conclusions produced by ChatGPT or another external tool remain analysis, hypothesis, or recommendation rather than canonical evidence unless separately approved.\n""".encode("utf-8")
+        files["AI_ANALYSIS_GUIDE.md"] = guide
+        files["README.md"] = b"Research public observations only. No private analytics or media are included.\n"
+        checks = "\n".join(f"{hashlib.sha256(files[name]).hexdigest()}  {name}" for name in sorted(files)) + "\n"
+        files["checksums.sha256"] = checks.encode("utf-8")
+        _assert_export_safe(files)
+        role_map = {"README.md":"README","AI_ANALYSIS_GUIDE.md":"ANALYSIS_GUIDE","data_dictionary.csv":"DATA_DICTIONARY","coverage_report.json":"COVERAGE_REPORT","checksums.sha256":"CHECKSUMS","channels.csv":"CHANNEL_INDEX","videos.csv":"VIDEO_INDEX","missing_data.csv":"MISSING_DATA_REPORT"}
+        manifests = [detail["manifest"] for detail in details]
+        descriptors = []
+        for name, data in sorted(files.items()):
+            base = name.rsplit("/", 1)[-1]
+            descriptor = self.contracts.validate("portable_file_descriptor", {
+                "schema_name":"portable_file_descriptor","schema_version":CONTRACT_VERSION,"role":role_map.get(base,"DATA"),
+                "storage_location":name,"media_type":"text/csv" if name.endswith(".csv") else "application/json" if name.endswith(".json") else "text/markdown" if name.endswith(".md") else "text/plain",
+                "file_format":Path(name).suffix.lstrip(".").upper() or "TEXT","byte_size":len(data),"checksum":hashlib.sha256(data).hexdigest(),"row_count":_portable_row_count(name,data),
+                "studio_channel_ids":sorted({channel["studio_channel_id"] for manifest in manifests for channel in manifest["included_channels"]}),"dataset_ids":selected,
+                "data_access_classification":"PUBLIC","data_origin_classification":"DOCUMENTATION" if name.endswith(".md") else "DERIVED_TECHNICAL_FIELDS" if base == "checksums.sha256" else "COMPETITOR_PUBLIC_DATA",
+                "evidence_status":"NOT_APPLICABLE" if name.endswith(".md") or base == "checksums.sha256" else "VERIFIED_EVIDENCE","approval_status":"NOT_REQUIRED","automatic_research_writeback":False,"compression":None,
+            })
+            descriptors.append(descriptor)
+        def first_path(filename: str) -> str | None:
+            return next((name for name in sorted(files) if name == filename or name.endswith("/" + filename)), None)
+        export_manifest = self.contracts.validate("export_manifest", {
+            "schema_name":"export_manifest","schema_version":CONTRACT_VERSION,"export_id":export_id,"export_profile":"MARKET_RESEARCH_DATA_PACK",
+            "source_datasets":[{"dataset_id":item["dataset_id"],"dataset_type":item["dataset_type"],"producing_system":"research-system","data_access_classification":"PUBLIC"} for item in manifests],
+            "created_at":created,"producing_system":"research-system","files":descriptors,
+            "coverage_report_path":first_path("coverage_report.json") or "coverage_report.json","readme_path":"README.md","data_dictionary_path":first_path("data_dictionary.csv"),
+            "analysis_guide_path":"AI_ANALYSIS_GUIDE.md","checksums_path":"checksums.sha256","channel_index_path":first_path("channels.csv"),"video_index_path":first_path("videos.csv"),
+            "missing_data_report_path":first_path("missing_data.csv"),"split_export":None,"integrity_status":"VERIFIED","no_secrets":True,
+            "external_analysis_policy":{"classification":"EXTERNAL_ANALYSIS","observed_source_data":False,"verified_evidence":False,"automatically_approved":False,"automatic_research_writeback":False},
+        })
+        files["manifest.json"] = json.dumps(export_manifest, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8") + b"\n"
+        _assert_export_safe(files)
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name in sorted(files):
+                info = zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                archive.writestr(info, files[name])
+        export_dir = self.root / "exports" / export_id.replace(":", "_")
+        target = export_dir / "market_research_data_pack.zip"
+        if export_dir.exists():
+            raise PublicDataError("PUBLIC_EXPORT_ID_COLLISION", "A conflicting public export already exists.", 409)
+        export_dir.parent.mkdir(parents=True, exist_ok=True)
+        temporary = Path(tempfile.mkdtemp(prefix=f".{export_dir.name}.", dir=export_dir.parent))
+        try:
+            atomic_write_bytes(temporary / target.name, output.getvalue())
+            atomic_write_json(temporary / "export_manifest.json", export_manifest)
+            os.replace(temporary, export_dir)
+        finally:
+            if temporary.exists():
+                shutil.rmtree(temporary)
+        result = {"export_id": export_id, "status":"READY", "dataset_ids":selected,"path":export_id,"zip_sha256":sha256_file(target),"entry_count":len(files),"download_url":f"/api/v2/public-data/exports/{export_id}/download","manifest":export_manifest}
+        exports = list(_json(self.exports_path, [])); exports.append(result); atomic_write_json(self.exports_path, exports)
+        return result
+
+    def export_bytes(self, export_id: str) -> tuple[bytes, str]:
+        record = next((item for item in _json(self.exports_path, []) if item.get("export_id") == export_id), None)
+        if record is None:
+            raise PublicDataError("PUBLIC_EXPORT_NOT_FOUND", "The public export was not found.", 404)
+        path = self.root / "exports" / export_id.replace(":", "_") / "market_research_data_pack.zip"
+        if not path.exists():
+            raise PublicDataError("PUBLIC_EXPORT_NOT_FOUND", "The public export was not found.", 404)
+        return path.read_bytes(), f"research_public_data_{export_id.replace(':', '_')}.zip"
+
+    def list_exports(self) -> list[dict[str, Any]]:
+        return list(_json(self.exports_path, []))
