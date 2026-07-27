@@ -23,7 +23,10 @@ The bounded Public Research Data Manager is implemented offline with a
 Research-owned YouTube Data API connection and awaits a successful bounded live
 smoke. Open `http://127.0.0.1:8766/public-data` to manage the secure connection,
 register a public channel or market query, explicitly collect an immutable
-public snapshot, inspect coverage, and export a Market Research Data Pack.
+public snapshot, or preview and confirm a bounded mixed channel/video Bulk URL
+Import. Bulk imports support a neutral owner-selected public-view inclusion
+threshold and export only timestamped public observations in the Market
+Research Data Pack.
 
 See [Public Research Data Manager](docs/PUBLIC_RESEARCH_DATA_MANAGER.md) and the
 [Research and Learning Data Roadmap](../studio-control/docs/RESEARCH_LEARNING_DATA_ROADMAP.md).

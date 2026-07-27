@@ -1202,6 +1202,19 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                         return 200, {"sources": manager.list_sources()}
                     if method == "POST":
                         return 201, manager.register_source(payload)
+                if method == "GET" and parts == ["api", "v2", "public-data", "bulk"]:
+                    return 200, {"batches": manager.list_bulk_batches()}
+                if method == "POST" and parts == ["api", "v2", "public-data", "bulk", "preview"]:
+                    return 201, manager.bulk_preview(payload)
+                if method == "GET" and len(parts) == 5 and parts[:4] == ["api", "v2", "public-data", "bulk"]:
+                    return 200, manager.bulk_batch_detail(urllib.parse.unquote(parts[4]))
+                if method == "POST" and len(parts) == 6 and parts[:4] == ["api", "v2", "public-data", "bulk"] and parts[5] == "resolve":
+                    return 200, manager.bulk_resolve(
+                        urllib.parse.unquote(parts[4]),
+                        request_budget=payload.get("request_budget", 25),
+                    )
+                if method == "POST" and len(parts) == 6 and parts[:4] == ["api", "v2", "public-data", "bulk"] and parts[5] == "collect":
+                    return 201, manager.bulk_collect(urllib.parse.unquote(parts[4]), payload)
                 if method == "POST" and parts == ["api", "v2", "public-data", "collections"]:
                     return 201, manager.collect(
                         str(payload.get("source_id", "")),

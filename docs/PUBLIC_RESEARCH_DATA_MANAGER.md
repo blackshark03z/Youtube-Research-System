@@ -14,6 +14,28 @@ owner-triggered public YouTube observations for Research System.
 5. Review its job, shared-contract dataset manifest, coverage, and missing data.
 6. Select one or more public datasets and download a Market Research Data Pack.
 
+For an owner-supplied corpus, use **Bulk URL Import**:
+
+1. Paste one public channel/video reference per line, or load a bounded UTF-8
+   TXT/CSV file and select the CSV identity column when required.
+2. Review the provider-free local parse preview, invalid rows, and local
+   duplicates.
+3. Explicitly resolve channel handles/IDs and video IDs through a bounded
+   official identity-resolution action. Resolution does not collect catalogs.
+4. Review canonical duplicates, channel/direct-video counts, candidate catalog
+   limit, optional playlists, request estimate, and hard request budget.
+5. Keep, change, or disable the default `minimum_public_views = 1000` inclusion
+   filter. When enabled, only videos with exposed `viewCount > threshold` enter
+   the full corpus; equality does not pass.
+6. Type `CONFIRM_BULK_PUBLIC_COLLECTION` to start one durable mixed-seed job.
+
+The threshold is a neutral technical inclusion filter. It does not classify a
+video as viral, successful, high-performing, or an outlier. Missing public view
+counts remain unavailable, not zero. Direct-video seeds never expand into the
+owning channel catalog; channel seeds support latest 25, 50, 100, or all public
+uploads within the confirmed page and request limits. Public playlists and
+bounded membership are disabled by default.
+
 Registration never starts collection. Job phase, bounded request/retry/page
 counters, resource counts, and safe cursor boundaries are persisted while a
 collection runs. Partial or cancelled jobs retain an atomic technical
@@ -45,6 +67,15 @@ by atomic directory replacement and contains the Milestone 1
 portable CSV tables, technical request/page metadata, missing declarations,
 data dictionary, and checksums.
 
+Bulk datasets preserve every input row in `input_seeds.csv` and add
+`input_errors.csv` when needed. Qualifying full records are stored in
+`channels.csv`, `channel_statistics_snapshots.csv`, `videos.csv`, and
+`video_statistics_snapshots.csv`; playlist tables exist only when selected and
+available. Candidate, qualifying, below-threshold, and unavailable-view counters
+are recorded consistently in the job and technical coverage. Filtered direct
+seeds retain only minimal audit fields, while catalog filtering is represented
+by aggregate coverage rather than decorative full records.
+
 Every internal failure is finalized before the API returns and receives a
 sanitized diagnostic identity. Diagnostics contain safe phases, counters, and
 failure classifications only; they exclude credentials, keyed URLs, raw
@@ -57,7 +88,10 @@ than being reported as zero.
 The Market Research Data Pack includes selected Research public datasets only.
 Its `export_manifest` and file descriptors use Milestone 1 contracts. The pack
 contains no credential, absolute runtime path, cache, unrelated project data,
-automatic score, recommendation, or external ChatGPT result.
+automatic score, recommendation, or external ChatGPT result. For bulk datasets
+the analysis guide records owner-seed lineage, direct-versus-catalog semantics,
+the confirmed absolute view threshold, and the rule that external ChatGPT
+outputs are not canonical source evidence.
 
 Milestone 3 remains pending until one owner-approved public source completes a
 bounded live collection and export smoke.

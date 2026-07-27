@@ -12,12 +12,14 @@ PUBLIC_DATA_PAGE = r"""<!doctype html>
     html, body { margin:0; min-width:0; overflow-x:hidden; }
     body { background:var(--bg); color:var(--ink); font-family:Arial, Helvetica, sans-serif; }
     a { color:var(--blue); }
-    button, input, select { font:inherit; }
+    button, input, select, textarea { font:inherit; }
     button, .button { min-height:40px; border:1px solid var(--accent); border-radius:6px; padding:8px 14px; color:#fff; background:var(--accent); cursor:pointer; }
     button.secondary, .button.secondary { color:#243b53; background:#fff; border-color:#b8c4d1; }
     button:disabled { cursor:not-allowed; opacity:.55; }
     button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible { outline:3px solid rgba(21,94,239,.28); outline-offset:2px; }
-    input, select { width:100%; min-width:0; min-height:40px; border:1px solid #b8c4d1; border-radius:5px; padding:8px 10px; background:#fff; color:var(--ink); }
+    input, select, textarea { width:100%; min-width:0; min-height:40px; border:1px solid #b8c4d1; border-radius:5px; padding:8px 10px; background:#fff; color:var(--ink); }
+    textarea { min-height:132px; resize:vertical; }
+    input[type="checkbox"] { width:18px; min-height:18px; }
     label { display:block; margin-bottom:5px; font-size:13px; font-weight:700; color:#344054; }
     h1, h2, h3 { margin-top:0; overflow-wrap:normal; word-break:normal; }
     h1 { margin-bottom:4px; font-size:24px; }
@@ -49,6 +51,7 @@ PUBLIC_DATA_PAGE = r"""<!doctype html>
     tbody tr:last-child td { border-bottom:0; }
     .empty { padding:16px; color:var(--muted); text-align:center; }
     .dataset-select { width:18px; min-height:18px; }
+    .notice { border-left:3px solid var(--blue); padding:9px 11px; background:#f5f8ff; color:#344054; font-size:13px; line-height:1.45; }
     details { min-width:0; }
     summary { cursor:pointer; font-weight:700; }
     @media (max-width:760px) {
@@ -101,6 +104,42 @@ PUBLIC_DATA_PAGE = r"""<!doctype html>
       <div id="collectionStatus" class="status" role="status"></div>
     </section>
 
+    <section class="panel" aria-labelledby="bulkHeading">
+      <h2 id="bulkHeading">Bulk URL Import</h2>
+      <div class="notice">The public-view threshold is a technical inclusion filter. It is not an automatic viral or outlier classification.</div>
+      <form id="bulkPreviewForm" style="margin-top:14px">
+        <div><label for="bulkInput">YouTube channel and video references, one per line</label><textarea id="bulkInput" maxlength="1000000" placeholder="Paste public YouTube channel or video references"></textarea></div>
+        <div class="fields" style="margin-top:10px">
+          <div><label for="bulkFile">UTF-8 TXT or CSV file</label><input id="bulkFile" type="file" accept=".txt,.csv,text/plain,text/csv"></div>
+          <div><label for="bulkFormat">Input format</label><select id="bulkFormat"><option value="TEXT">Multiline text</option><option value="TXT">TXT</option><option value="CSV">CSV</option></select></div>
+          <div><label for="bulkCsvColumn">CSV URL/identity column</label><input id="bulkCsvColumn" maxlength="120" placeholder="Auto-detect common header"></div>
+        </div>
+        <button type="submit" style="margin-top:12px">Create local preview</button>
+      </form>
+      <div id="bulkStatus" class="status" role="status"></div>
+      <div id="bulkSummary" style="margin-top:12px"></div>
+      <div id="bulkRows" style="margin-top:12px"></div>
+      <div id="bulkActions" class="card" style="display:none;margin-top:12px">
+        <div class="fields">
+          <div><label for="bulkResolutionBudget">Resolution request budget</label><input id="bulkResolutionBudget" type="number" min="1" max="100" value="25"></div>
+          <div><label for="bulkCatalogLimit">Channel candidate catalog limit</label><select id="bulkCatalogLimit"><option value="25">Latest 25 videos</option><option value="50">Latest 50 videos</option><option value="100">Latest 100 videos</option><option value="ALL">All within budget</option></select></div>
+          <div><label for="bulkRequestBudget">Collection hard request budget</label><input id="bulkRequestBudget" type="number" min="1" max="100" value="20"></div>
+          <div><label for="bulkMaxPages">Maximum pages per channel</label><input id="bulkMaxPages" type="number" min="1" max="50" value="1"></div>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <label class="row" style="margin:0"><input id="bulkPlaylists" type="checkbox"> Include public playlists and bounded membership</label>
+          <label class="row" style="margin:0"><input id="bulkThresholdEnabled" type="checkbox" checked> Apply minimum public views</label>
+        </div>
+        <div class="fields" style="margin-top:10px">
+          <div><label for="bulkMinimumViews">Minimum public views (strictly greater than)</label><input id="bulkMinimumViews" type="number" min="0" value="1000"></div>
+          <div><label for="bulkConfirmation">Authorization confirmation</label><input id="bulkConfirmation" autocomplete="off" placeholder="CONFIRM_BULK_PUBLIC_COLLECTION"></div>
+        </div>
+        <div id="bulkConfirmationSummary" class="meta" style="margin-top:10px"></div>
+        <div class="row" style="margin-top:12px"><button id="bulkResolveButton" type="button">Resolve official identities</button><button id="bulkCollectButton" type="button" disabled>Confirm and collect</button></div>
+      </div>
+      <div id="bulkHistory" class="grid" style="margin-top:12px"></div>
+    </section>
+
     <section class="panel" aria-labelledby="jobsHeading"><h2 id="jobsHeading">Collection Jobs</h2><div id="jobTable"></div></section>
 
     <section class="panel" aria-labelledby="datasetsHeading">
@@ -112,7 +151,7 @@ PUBLIC_DATA_PAGE = r"""<!doctype html>
     <section class="panel" aria-labelledby="exportsHeading"><h2 id="exportsHeading">Public Data Packs</h2><div id="exportList" class="grid"></div></section>
   </main>
   <script>
-    const state = { sources: [], datasets: [] };
+    const state = { sources: [], datasets: [], bulkBatch: null };
     const byId = (id) => document.getElementById(id);
     const escapeHtml = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
     const statusClass = (value) => ["READY", "COMPLETED"].includes(String(value).toUpperCase()) ? "good" : ["FAILED"].includes(String(value).toUpperCase()) ? "bad" : "warn";
@@ -150,12 +189,45 @@ PUBLIC_DATA_PAGE = r"""<!doctype html>
       const data=await api("/api/v2/public-data/exports"); const exports=data.exports || [];
       byId("exportList").innerHTML=exports.length ? exports.slice().reverse().map(e=>`<article class="card"><div class="split"><div><h3>Public Data Pack</h3><div class="meta">${escapeHtml(e.dataset_ids.length)} dataset(s)</div></div>${pill(e.status)}</div><div class="meta mono" style="margin-top:8px">${escapeHtml(e.zip_sha256)}</div><a class="button secondary" style="display:inline-flex;align-items:center;text-decoration:none;margin-top:10px" href="${escapeHtml(e.download_url)}">Download ZIP</a></article>`).join("") : `<div class="empty">No exports.</div>`;
     }
-    async function refresh() { await Promise.all([loadConnection(), loadSources(), loadJobs(), loadDatasets(), loadExports()]); }
+    function renderBulk(batch) {
+      state.bulkBatch=batch;
+      byId("bulkActions").style.display="block";
+      const totals=batch.totals || {};
+      const resolution=batch.resolution || {};
+      const counters=batch.collection_state?.counters || {};
+      const estimated=batch.confirmation?.estimated_request_maximum ?? resolution.estimated_collection_request_maximum ?? "Pending";
+      byId("bulkSummary").innerHTML=`<div class="card"><div class="split"><div><h3>${escapeHtml(batch.status)}</h3><div class="meta">Rows: ${escapeHtml(totals.total_rows || 0)} | Channels: ${escapeHtml(totals.candidate_channels || 0)} | Videos: ${escapeHtml(totals.candidate_videos || 0)} | Duplicates: ${escapeHtml(totals.duplicates || 0)} | Invalid: ${escapeHtml(totals.invalid_rows || 0)} | Unsupported: ${escapeHtml(totals.unsupported_rows || 0)} | Resolution required: ${escapeHtml(totals.rows_requiring_official_resolution || 0)}</div></div>${pill(resolution.status || "NOT_REQUESTED")}</div><div class="meta" style="margin-top:8px">Official resolution requests: ${escapeHtml(resolution.official_request_count || 0)} | Canonical channels: ${escapeHtml(resolution.canonical_channel_count || 0)} | Direct videos: ${escapeHtml(resolution.canonical_direct_video_count || 0)} | Estimated collection maximum: ${escapeHtml(estimated)}</div><div class="meta" style="margin-top:6px">Candidate videos scanned: ${escapeHtml(counters.candidate_videos_resolved ?? "Pending")} | Threshold-qualified: ${escapeHtml(counters.qualifying_videos_collected ?? "Pending")} | Filtered below threshold: ${escapeHtml(counters.videos_filtered_below_view_threshold ?? "Pending")} | View count unavailable: ${escapeHtml(counters.videos_with_unavailable_view_count ?? "Pending")}</div></div>`;
+      const shown=value=>value === null || value === undefined || value === "" ? "-" : escapeHtml(value);
+      byId("bulkRows").innerHTML=`<div class="table-wrap"><table><thead><tr><th>Row</th><th>Input</th><th>Detected</th><th>Local identity</th><th>Canonical identity</th><th>Resolution required</th><th>Resolution</th><th>Duplicate</th><th>Collection outcome</th></tr></thead><tbody>${(batch.rows || []).map(row=>`<tr><td>${shown(row.input_row_number)}</td><td class="machine">${shown(row.sanitized_original_input)}</td><td>${shown(row.detected_input_type)}</td><td class="machine">${shown(row.locally_normalized_identity)}</td><td class="machine">${shown(row.canonical_video_id || row.canonical_channel_id)}</td><td>${row.resolution_required ? "YES" : "NO"}</td><td>${shown(row.resolution_status || row.validity_status)}</td><td>${shown(row.duplicate_of_row)}</td><td>${shown(row.collection_status)}${row.missing_or_failure_reason ? `<br><span class="meta">${shown(row.missing_or_failure_reason)}</span>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+      byId("bulkResolveButton").disabled=batch.status !== "LOCAL_PREVIEW";
+      byId("bulkCollectButton").disabled=batch.status !== "RESOLVED";
+      updateBulkConfirmationSummary();
+    }
+    function updateBulkConfirmationSummary() {
+      const channels=Number(state.bulkBatch?.resolution?.canonical_channel_count || 0);
+      const limit=byId("bulkCatalogLimit").value;
+      const pages=limit === "ALL" ? Number(byId("bulkMaxPages").value || 1) : Math.ceil(Number(limit) / 50);
+      const budget=Number(byId("bulkRequestBudget").value || 0);
+      const estimate=Math.min(budget, channels * pages * 2 + (byId("bulkPlaylists").checked ? channels * 2 : 0));
+      const threshold=byId("bulkThresholdEnabled").checked ? `public viewCount > ${byId("bulkMinimumViews").value}` : "disabled";
+      byId("bulkConfirmationSummary").textContent=`Candidate catalog: ${limit} | Estimated collection requests: up to ${estimate} | Hard budget: ${budget} | Public-view inclusion rule: ${threshold}`;
+    }
+    async function loadBulkBatches() {
+      const data=await api("/api/v2/public-data/bulk"); const batches=data.batches || [];
+      byId("bulkHistory").innerHTML=batches.length ? batches.slice().reverse().map(batch=>`<article class="card"><div class="split"><div><h3>Bulk seed batch</h3><div class="meta">${escapeHtml(batch.created_at)} | ${escapeHtml((batch.rows || []).length)} row(s)</div></div>${pill(batch.status)}</div><button class="secondary" data-view-bulk="${escapeHtml(batch.batch_id)}" style="margin-top:10px">View batch</button></article>`).join("") : `<div class="empty">No bulk URL batches.</div>`;
+    }
+    async function refresh() { await Promise.all([loadConnection(), loadSources(), loadJobs(), loadDatasets(), loadExports(), loadBulkBatches()]); }
     byId("connectionForm").addEventListener("submit", async (event)=>{ event.preventDefault(); const input=byId("apiKey"); try { await api("/api/v2/public-data/connection", {method:"POST", body:JSON.stringify({api_key:input.value})}); input.value=""; message("connectionStatus", "Credential saved in the Research secure store."); await loadConnection(); } catch(error) { input.value=""; message("connectionStatus", error.message, true); } });
     byId("revokeButton").addEventListener("click", async ()=>{ try { await api("/api/v2/public-data/connection/revoke", {method:"POST", body:"{}"}); message("connectionStatus", "Credential revoked."); await loadConnection(); } catch(error) { message("connectionStatus", error.message, true); } });
     byId("channelSourceForm").addEventListener("submit", async (event)=>{ event.preventDefault(); try { await api("/api/v2/public-data/sources", {method:"POST", body:JSON.stringify({source_mode:"CHANNEL",label:byId("channelLabel").value,channel:byId("channelReference").value})}); event.target.reset(); message("sourceStatus", "Channel source registered. No collection was started."); await loadSources(); } catch(error) { message("sourceStatus", error.message, true); } });
     byId("querySourceForm").addEventListener("submit", async (event)=>{ event.preventDefault(); try { await api("/api/v2/public-data/sources", {method:"POST", body:JSON.stringify({source_mode:"MARKET_QUERY",label:byId("queryLabel").value,query:byId("marketQuery").value,region_code:byId("regionCode").value,relevance_language:byId("languageCode").value,result_target:Number(byId("resultTarget").value)})}); event.target.reset(); byId("regionCode").value="US"; byId("languageCode").value="en"; byId("resultTarget").value="10"; message("sourceStatus", "Market query registered. No collection was started."); await loadSources(); } catch(error) { message("sourceStatus", error.message, true); } });
     byId("collectionForm").addEventListener("submit", async (event)=>{ event.preventDefault(); const button=byId("collectButton"); button.disabled=true; message("collectionStatus", "Collecting one bounded public snapshot..."); try { const result=await api("/api/v2/public-data/collections", {method:"POST", body:JSON.stringify({source_id:byId("collectionSource").value,request_budget:Number(byId("requestBudget").value),max_pages:Number(byId("maxPages").value),max_results:Number(byId("maxResults").value)})}); message("collectionStatus", `Collection ${result.job.status.toLowerCase()} with ${result.job.official_request_count} official request(s).`); await refresh(); } catch(error) { message("collectionStatus", error.message, true); } finally { button.disabled=!state.sources.length; } });
+    byId("bulkPreviewForm").addEventListener("submit", async (event)=>{ event.preventDefault(); try { const file=byId("bulkFile").files[0]; if (file && file.size > 1000000) throw new Error("The selected file exceeds the 1 MB limit."); const text=file ? await file.text() : byId("bulkInput").value; let format=byId("bulkFormat").value; if (file && file.name.toLowerCase().endsWith(".csv")) format="CSV"; else if (file) format="TXT"; const batch=await api("/api/v2/public-data/bulk/preview",{method:"POST",body:JSON.stringify({input_text:text,input_format:format,csv_column:byId("bulkCsvColumn").value})}); renderBulk(batch); message("bulkStatus","Local preview created. No official request was made."); await loadBulkBatches(); } catch(error) { message("bulkStatus",error.message,true); } });
+    byId("bulkResolveButton").addEventListener("click", async ()=>{ if (!state.bulkBatch) return; try { const batch=await api(`/api/v2/public-data/bulk/${encodeURIComponent(state.bulkBatch.batch_id)}/resolve`,{method:"POST",body:JSON.stringify({request_budget:Number(byId("bulkResolutionBudget").value)})}); renderBulk(batch); message("bulkStatus","Official identities resolved. Collection has not started."); await Promise.all([loadConnection(),loadBulkBatches()]); } catch(error) { message("bulkStatus",error.message,true); } });
+    byId("bulkThresholdEnabled").addEventListener("change", ()=>{ byId("bulkMinimumViews").disabled=!byId("bulkThresholdEnabled").checked; updateBulkConfirmationSummary(); });
+    for (const id of ["bulkCatalogLimit","bulkRequestBudget","bulkMaxPages","bulkPlaylists","bulkMinimumViews"]) byId(id).addEventListener("change", updateBulkConfirmationSummary);
+    byId("bulkCollectButton").addEventListener("click", async ()=>{ if (!state.bulkBatch) return; try { const result=await api(`/api/v2/public-data/bulk/${encodeURIComponent(state.bulkBatch.batch_id)}/collect`,{method:"POST",body:JSON.stringify({confirmation:byId("bulkConfirmation").value,catalog_limit:byId("bulkCatalogLimit").value,request_budget:Number(byId("bulkRequestBudget").value),max_pages:Number(byId("bulkMaxPages").value),include_playlists:byId("bulkPlaylists").checked,minimum_public_views_enabled:byId("bulkThresholdEnabled").checked,minimum_public_views:Number(byId("bulkMinimumViews").value)})}); renderBulk(result.batch); message("bulkStatus",`Bulk collection ${result.job.status.toLowerCase()} with ${result.job.official_request_count} official collection request(s).`); await refresh(); } catch(error) { message("bulkStatus",error.message,true); } });
+    byId("bulkHistory").addEventListener("click", async (event)=>{ const button=event.target.closest("[data-view-bulk]"); if (!button) return; try { renderBulk(await api(`/api/v2/public-data/bulk/${encodeURIComponent(button.dataset.viewBulk)}`)); } catch(error) { message("bulkStatus",error.message,true); } });
     byId("exportButton").addEventListener("click", async ()=>{ const selected=[...document.querySelectorAll(".dataset-select:checked")].map(node=>node.value); try { const result=await api("/api/v2/public-data/exports", {method:"POST", body:JSON.stringify({dataset_ids:selected})}); message("exportStatus", "Public Data Pack is ready."); await loadExports(); window.location.href=result.download_url; } catch(error) { message("exportStatus", error.message, true); } });
     byId("jobTable").addEventListener("click", async (event)=>{ const cancel=event.target.closest("[data-cancel-job]"); const resume=event.target.closest("[data-resume-job]"); try { if (cancel) await api(`/api/v2/public-data/collections/${encodeURIComponent(cancel.dataset.cancelJob)}/cancel`,{method:"POST",body:"{}"}); if (resume) await api(`/api/v2/public-data/collections/${encodeURIComponent(resume.dataset.resumeJob)}/resume`,{method:"POST",body:"{}"}); await loadJobs(); } catch(error) { message("collectionStatus",error.message,true); } });
     byId("datasetList").addEventListener("click", async (event)=>{ const button=event.target.closest("[data-view-dataset]"); if (!button) return; const id=button.dataset.viewDataset; const target=document.querySelector(`[data-dataset-detail="${CSS.escape(id)}"]`); try { const detail=await api(`/api/v2/public-data/datasets/${encodeURIComponent(id)}`); const c=detail.coverage; target.innerHTML=`${pill(detail.manifest.completeness_status)}<br>Rows: ${escapeHtml(c.row_count)}<br>Collected: ${escapeHtml((c.collected_data_categories || []).join(", ") || "None")}<br>Unavailable: ${escapeHtml((c.unavailable_data_categories || []).join(", ") || "None")}`; } catch(error) { target.textContent=error.message; } });

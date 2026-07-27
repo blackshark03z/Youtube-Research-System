@@ -850,6 +850,7 @@ class PublicDataManager:
         missing_data = [{"category": reason, "status": "UNAVAILABLE", "reason": reason.replace("_", " ").title()} for reason in sorted(set(missing))]
         requested = list(coverage.get("requested_categories", [])) or ["public_identity"]
         category_keys = {
+            "input_seeds": "input_seeds", "sources": "sources",
             "channel": "channels", "channel_metadata": "channels", "channel_statistics": "channels",
             "uploads": "playlist_items", "video_metadata": "videos", "video_statistics": "schema_valid_video_records",
             "playlists": "playlists", "playlist_metadata": "playlists", "playlist_membership": "playlist_items",
@@ -1315,8 +1316,53 @@ class PublicDataManager:
         event.set()
         return {"job_id": job_id, "cancellation_requested": True}
 
+    def bulk_preview(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        from .bulk import BulkPublicDataService
+
+        return BulkPublicDataService(self).preview(payload)
+
+    def bulk_resolve(
+        self,
+        batch_id: str,
+        *,
+        request_budget: int = 25,
+        client: Any | None = None,
+    ) -> dict[str, Any]:
+        from .bulk import BulkPublicDataService
+
+        return BulkPublicDataService(self).resolve(
+            batch_id,
+            request_budget=request_budget,
+            client=client,
+        )
+
+    def bulk_collect(
+        self,
+        batch_id: str,
+        payload: Mapping[str, Any],
+        *,
+        client: Any | None = None,
+    ) -> dict[str, Any]:
+        from .bulk import BulkPublicDataService
+
+        return BulkPublicDataService(self).collect(batch_id, payload, client=client)
+
+    def list_bulk_batches(self) -> list[dict[str, Any]]:
+        from .bulk import BulkPublicDataService
+
+        return BulkPublicDataService(self).list_batches()
+
+    def bulk_batch_detail(self, batch_id: str) -> dict[str, Any]:
+        from .bulk import BulkPublicDataService
+
+        return BulkPublicDataService(self).detail(batch_id)
+
     def resume(self, job_id: str, *, client: Any | None = None) -> dict[str, Any]:
         job = next((item for item in self.list_jobs() if item.get("job_id") == job_id), None)
+        if job is not None and job.get("collection_type") == "BULK_PUBLIC_URL_SEED":
+            from .bulk import BulkPublicDataService
+
+            return BulkPublicDataService(self).resume(job_id, client=client)
         if job is None or not job.get("resumable"):
             raise PublicDataError("PUBLIC_COLLECTION_NOT_RESUMABLE", "The collection has no owner-resumable checkpoint.", 409)
         checkpoint = _json(self.root / "checkpoints" / f"{job_id}.json", {})
@@ -1342,22 +1388,54 @@ class PublicDataManager:
             return existing
         created = iso(self.clock())
         files: dict[str, bytes] = {}
+        bulk_thresholds: list[dict[str, Any]] = []
+        owner_seeded = False
         for detail in details:
             dataset_id = detail["manifest"]["dataset_id"]
             dataset_root = self.root / "datasets" / dataset_id.replace(":", "_")
             prefix = "" if len(details) == 1 else f"datasets/{dataset_id.replace(':', '_')}/"
+            owner_seeded = owner_seeded or "input_seeds.csv" in detail["files"]
+            if "collection_technical.json" in detail["files"]:
+                technical = _json(dataset_root / "collection_technical.json", {})
+                if isinstance(technical.get("threshold"), Mapping):
+                    bulk_thresholds.append(dict(technical["threshold"]))
             for name in detail["files"]:
                 if name == "checksums.sha256":
                     continue
                 export_name = prefix + ("dataset_manifest.json" if name == "manifest.json" else name)
                 files[export_name] = (dataset_root / name).read_bytes()
-        guide = """# Research Public Data Pack\n\nValues are public observations collected at recorded timestamps through the official YouTube Data API. Search result order is a snapshot, not proof of total demand. Hidden or missing public statistics are not zero. Competitor-private metrics are unavailable. This pack contains no automatic analysis, scoring, or recommendation. Conclusions produced by ChatGPT or another external tool remain analysis, hypothesis, or recommendation rather than canonical evidence unless separately approved.\n""".encode("utf-8")
+        threshold_lines = []
+        for threshold in bulk_thresholds:
+            if threshold.get("enabled"):
+                threshold_lines.append(
+                    f"- Full video records were included only when public viewCount was strictly greater than {threshold.get('minimum_public_views')}."
+                )
+            else:
+                threshold_lines.append("- The owner disabled the absolute public-view inclusion threshold.")
+        seeded_line = (
+            "- The corpus originated from owner-provided public channel and video seeds.\n"
+            "- Direct-video and channel-catalog lineage remain distinguishable.\n"
+            if owner_seeded else ""
+        )
+        guide_text = (
+            "# Research Public Data Pack\n\n"
+            "Values are timestamped public observations collected through the official YouTube Data API.\n"
+            f"{seeded_line}"
+            "- Hidden or missing public statistics are not zero.\n"
+            "- No private competitor analytics are included.\n"
+            "- No analysis, scoring, outlier classification, or recommendation was performed.\n"
+            + ("\n".join(threshold_lines) + "\n" if threshold_lines else "")
+            + "- Passing an absolute public-view threshold does not prove that a video is viral or an outlier.\n"
+            "- External analysis should consider publication age, channel scale, format, and peer-video distribution.\n"
+            "- External ChatGPT outputs are analysis or generated content, not canonical source evidence.\n"
+        )
+        guide = guide_text.encode("utf-8")
         files["AI_ANALYSIS_GUIDE.md"] = guide
         files["README.md"] = b"Research public observations only. No private analytics or media are included.\n"
         checks = "\n".join(f"{hashlib.sha256(files[name]).hexdigest()}  {name}" for name in sorted(files)) + "\n"
         files["checksums.sha256"] = checks.encode("utf-8")
         _assert_export_safe(files)
-        role_map = {"README.md":"README","AI_ANALYSIS_GUIDE.md":"ANALYSIS_GUIDE","data_dictionary.csv":"DATA_DICTIONARY","coverage_report.json":"COVERAGE_REPORT","checksums.sha256":"CHECKSUMS","channels.csv":"CHANNEL_INDEX","videos.csv":"VIDEO_INDEX","missing_data.csv":"MISSING_DATA_REPORT"}
+        role_map = {"README.md":"README","AI_ANALYSIS_GUIDE.md":"ANALYSIS_GUIDE","data_dictionary.csv":"DATA_DICTIONARY","coverage_report.json":"COVERAGE_REPORT","checksums.sha256":"CHECKSUMS","channels.csv":"CHANNEL_INDEX","videos.csv":"VIDEO_INDEX","missing_data.csv":"MISSING_DATA_REPORT","input_seeds.csv":"DATA","input_errors.csv":"MISSING_DATA_REPORT","channel_statistics_snapshots.csv":"DATA","video_statistics_snapshots.csv":"DATA"}
         manifests = [detail["manifest"] for detail in details]
         descriptors = []
         for name, data in sorted(files.items()):
