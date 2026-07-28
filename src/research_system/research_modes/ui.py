@@ -343,6 +343,7 @@ function dataInUseSummary(workspace){
       <div class="kv"><span class="label">Snapshot dữ liệu công khai ngày nào</span><span class="value">${esc(ownerDate(publicSnapshot))}</span></div>
       <div class="kv"><span class="label">Combined Export được tạo khi nào</span><span class="value">${esc(ownerDate(combinedCreated,true))}</span></div>
       <div class="kv"><span class="label">Workspace được tạo khi nào</span><span class="value">${esc(ownerDate(workspace.created_at,true))}</span></div>
+      <div class="kv"><span class="label">Nguồn công khai đang dùng</span><span class="value">${esc((workspace.selected_public_sources||[]).join(", ")||"Không có")}</span></div>
       <div class="kv"><span class="label">Các nhóm dữ liệu còn thiếu</span><span class="value">${esc(missing.length?missing.join(", "):"Không ghi nhận")}</span></div>
       <div class="kv"><span class="label">Trạng thái sẵn sàng</span><span class="value">${esc(readiness.label)}</span></div>
       <div class="kv"><span class="label">Có dữ liệu nguồn mới hơn hay không</span><span class="value">${workspaceHasNewerSource(workspace)?"Có":"Không"}</span></div>

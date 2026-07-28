@@ -245,6 +245,7 @@ def test_research_modes_ui_reads_recorded_dataset_purpose_context() -> None:
     assert "state.source=sourceForWorkspace(selectedWorkspace())" in RESEARCH_MODES_PAGE
     assert 'state.sources=data.combined_exports||[]' in RESEARCH_MODES_PAGE
     assert 'state.source=sourceForWorkspace(selectedWorkspace());' in RESEARCH_MODES_PAGE
+    assert 'Nguồn công khai đang dùng' in RESEARCH_MODES_PAGE
 
 
 def test_workspace_requires_explicit_mode(manager: ResearchModesManager) -> None:
