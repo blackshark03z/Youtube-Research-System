@@ -210,7 +210,7 @@ RESEARCH_MODES_PAGE = r"""<!doctype html>
 </main>
 <script>
 const $=id=>document.getElementById(id);
-const state={source:null,workspaces:[],selectedWorkspaceId:null};
+const state={source:null,sources:[],workspaces:[],selectedWorkspaceId:null};
 const CONTENT_INTELLIGENCE_URL="http://127.0.0.1:8769/content-intelligence";
 const STATUS_LABELS={
   READY:"Sẵn sàng",
@@ -370,6 +370,10 @@ function purposeFor(workspace){
   return "Khám phá chủ đề, cụm nội dung và khoảng trống thị trường từ dữ liệu công khai đã chọn.";
 }
 function selectedWorkspace(){return state.workspaces.find(item=>item.workspace_id===state.selectedWorkspaceId)||null;}
+function sourceForWorkspace(workspace){
+  return state.sources.find(item=>item.export_id===workspace?.selected_combined_export_id)||state.sources[0]||null;
+}
+function syncSourceToSelection(){state.source=sourceForWorkspace(selectedWorkspace());}
 function formatTime(value){return value?new Date(value).toLocaleString("vi-VN",{hour12:false}):"Chưa có";}
 function ownerPrompt(workspace){
   if(!workspace)return "";
@@ -593,7 +597,8 @@ function render(){
 }
 async function loadSources(){
   const data=await api("sources");
-  state.source=(data.combined_exports||[])[0]||null;
+  state.sources=data.combined_exports||[];
+  syncSourceToSelection();
   renderSourceSummary();
 }
 async function loadWorkspaces(){
@@ -604,10 +609,12 @@ async function loadWorkspaces(){
     const preferred=details.find(item=>item.mode==="CHANNEL_CONTINUATION")||details[0]||null;
     state.selectedWorkspaceId=preferred?preferred.workspace_id:null;
   }
+  syncSourceToSelection();
   render();
 }
 function selectWorkspace(id,focusImport=false){
   state.selectedWorkspaceId=id;
+  syncSourceToSelection();
   render();
   if(focusImport){
     $("importPanel").scrollIntoView({block:"start",behavior:"smooth"});

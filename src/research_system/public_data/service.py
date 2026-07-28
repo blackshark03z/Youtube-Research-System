@@ -860,36 +860,94 @@ class PublicDataManager:
         plans = self._research_plans()
         plan = plans.require_confirmed_plan(plan_id, revision)
         scope = plan["collection_scope"]
-        source_id = str(scope["source_id"])
-        if source_id not in {item["source_id"] for item in plan["selected_sources"]}:
+        source_ids = [str(item) for item in scope.get("source_ids") or [scope["source_id"]]]
+        if not set(source_ids).issubset({item["source_id"] for item in plan["selected_sources"]}):
             raise PublicDataError("PUBLIC_COLLECTION_PLAN_INVALID", "The confirmed plan does not include this collection source.", 409)
-        result = self.collect(
-            source_id,
-            request_budget=scope["request_budget"],
-            max_pages=scope["max_pages"],
-            max_results=scope["max_results"],
-            client=client,
-            cancel_check=cancel_check,
-            _plan_lineage={
-                "schema_name": "public_research_plan_lineage",
-                "schema_version": "1.0.0",
-                "plan_id": plan["plan_id"],
-                "revision": plan["revision"],
-                "title": plan["title"],
-                "objective_type": plan["objective_type"],
-                "objective_statement": plan["objective_statement"],
-                "research_questions": plan["research_questions"],
-                "source_selection_strategy": plan["source_selection_strategy"],
-                "selected_sources": plan["selected_sources"],
-                "requested_public_data_categories": plan["requested_public_data_categories"],
-                "explicitly_excluded_categories": plan["explicitly_excluded_categories"],
-                "collection_scope": plan["collection_scope"],
-                "threshold_rule": plan["threshold_rule"],
-                "intended_downstream_use": plan["intended_downstream_use"],
-                "confirmed_at": plan["confirmed_at"],
-                "no_analysis_declaration": plan["no_analysis_declaration"],
-            },
-        )
+        plan_lineage = {
+            "schema_name": "public_research_plan_lineage",
+            "schema_version": "1.0.0",
+            "plan_id": plan["plan_id"],
+            "revision": plan["revision"],
+            "title": plan["title"],
+            "objective_type": plan["objective_type"],
+            "objective_statement": plan["objective_statement"],
+            "research_questions": plan["research_questions"],
+            "source_selection_strategy": plan["source_selection_strategy"],
+            "selected_sources": plan["selected_sources"],
+            "requested_public_data_categories": plan["requested_public_data_categories"],
+            "explicitly_excluded_categories": plan["explicitly_excluded_categories"],
+            "collection_scope": plan["collection_scope"],
+            "threshold_rule": plan["threshold_rule"],
+            "intended_downstream_use": plan["intended_downstream_use"],
+            "confirmed_at": plan["confirmed_at"],
+            "no_analysis_declaration": plan["no_analysis_declaration"],
+        }
+        if len(source_ids) == 1:
+            result = self.collect(
+                source_ids[0],
+                request_budget=scope["request_budget"],
+                max_pages=scope["max_pages"],
+                max_results=scope["max_results"],
+                client=client,
+                cancel_check=cancel_check,
+                _plan_lineage=plan_lineage,
+            )
+        else:
+            sources = {item["source_id"]: item for item in self.list_sources()}
+            selected = [sources.get(source_id) for source_id in source_ids]
+            if any(not item or item.get("source_mode") != "CHANNEL" for item in selected):
+                raise PublicDataError(
+                    "PUBLIC_COLLECTION_PLAN_INVALID",
+                    "Multi-source plan collection supports selected channel sources only.",
+                    409,
+                )
+            channel_ids = [str(item["canonical_channel_id"]) for item in selected if item]
+            budget = int(scope["request_budget"])
+            if len(channel_ids) >= budget:
+                raise PublicDataError(
+                    "PUBLIC_COLLECTION_BUDGET_EXCEEDED",
+                    "The confirmed request budget cannot resolve and collect every selected channel.",
+                    409,
+                )
+            batch = self.bulk_preview({"input_text": "\n".join(channel_ids), "input_format": "TEXT"})
+            resolved = self.bulk_resolve(
+                batch["batch_id"],
+                request_budget=len(channel_ids),
+                client=client,
+            )
+            resolution_requests = int(resolved.get("resolution", {}).get("official_request_count") or 0)
+            remaining_budget = budget - resolution_requests
+            threshold = scope.get("threshold_rule") or {}
+            max_results = int(scope["max_results"])
+            catalog_limit = "25" if max_results <= 25 else "50"
+            result = self.bulk_collect(
+                batch["batch_id"],
+                {
+                    "confirmation": "CONFIRM_BULK_PUBLIC_COLLECTION",
+                    "catalog_limit": catalog_limit,
+                    "request_budget": remaining_budget,
+                    "max_pages": scope["max_pages"],
+                    "include_playlists": False,
+                    "minimum_public_views_enabled": True,
+                    "minimum_public_views": int(threshold.get("value", 1000)),
+                },
+                client=client,
+                plan_lineage=plan_lineage,
+            )
+            job = result["job"]
+            job["resolution_request_count"] = resolution_requests
+            job["official_request_count"] = int(job.get("official_request_count") or 0) + resolution_requests
+            job["quota_units"] = int(job.get("quota_units") or 0) + resolution_requests
+            job["request_budget"] = budget
+            job["research_plan_id"] = plan["plan_id"]
+            job["research_plan_revision"] = plan["revision"]
+            job["research_objective"] = plan["objective_statement"]
+            job["source_rationales"] = plan["selected_sources"]
+            if isinstance(job.get("contract"), dict):
+                job["contract"]["quota_report"]["units_requested"] = budget
+                job["contract"]["quota_report"]["units_consumed"] = job["quota_units"]
+            self._write_job(job)
+            result["job"] = job
         job = result["job"]
         plans.mark_collecting(plan["plan_id"], plan["revision"], job["job_id"])
         finalized = plans.finalize_collection(plan["plan_id"], plan["revision"], job, result.get("dataset"))
@@ -1475,10 +1533,16 @@ class PublicDataManager:
         payload: Mapping[str, Any],
         *,
         client: Any | None = None,
+        plan_lineage: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         from .bulk import BulkPublicDataService
 
-        return BulkPublicDataService(self).collect(batch_id, payload, client=client)
+        return BulkPublicDataService(self).collect(
+            batch_id,
+            payload,
+            client=client,
+            plan_lineage=plan_lineage,
+        )
 
     def list_bulk_batches(self) -> list[dict[str, Any]]:
         from .bulk import BulkPublicDataService

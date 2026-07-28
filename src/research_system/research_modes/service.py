@@ -37,6 +37,9 @@ DEFAULT_EXPORT_SHA256 = "d679cf58a05206e1f91b97573f1b3b298f85aecbe99b33fd9694683
 DEFAULT_EXPORT_PATH = Path(
     r"D:\Youtube\_outputs\studio\milestone-4-combined-chatgpt-export"
 ) / "combined_chatgpt_input_pack.zip"
+DEFAULT_STUDIO_EXPORT_RUNTIME_ROOT = Path(
+    r"D:\Youtube\_runtime\studio-control\combined_chatgpt_export\exports"
+)
 DEFAULT_OUTPUT_ROOT = Path(r"D:\Youtube\_outputs\research\milestone-5-dual-mode")
 ALLOWED_SECTIONS = (
     "observations",
@@ -66,6 +69,7 @@ WORKSPACE_SCHEMA = {
         "selected_public_sources",
         "dataset_purpose_context",
         "source_manifest_checksums",
+        "refresh_lineage",
         "workspace_status",
         "external_analysis_import_count",
         "owner_review_status",
@@ -100,6 +104,7 @@ WORKSPACE_SCHEMA = {
         "selected_public_sources": {"type": "array", "items": {"type": "string"}, "uniqueItems": True},
         "dataset_purpose_context": {"type": "object"},
         "source_manifest_checksums": {"type": "object", "additionalProperties": {"type": "string"}},
+        "refresh_lineage": {"type": "object"},
         "workspace_status": {"enum": ["READY", "SENT_EXTERNALLY", "RESPONSE_IMPORTED"]},
         "external_analysis_import_count": {"type": "integer", "minimum": 0},
         "owner_review_status": {"enum": ["NOT_STARTED", "PENDING", "IN_REVIEW"]},
@@ -385,6 +390,7 @@ class ResearchModesManager:
         output_root: Path | str | None = None,
         accepted_export_id: str = DEFAULT_EXPORT_ID,
         accepted_export_sha256: str | None = DEFAULT_EXPORT_SHA256,
+        studio_export_runtime_root: Path | str | None = None,
     ):
         self.root = Path(root).resolve()
         self.runtime_root = self.root / "research_modes"
@@ -392,6 +398,9 @@ class ResearchModesManager:
         self.output_root = Path(output_root or DEFAULT_OUTPUT_ROOT).resolve()
         self.accepted_export_id = accepted_export_id
         self.accepted_export_sha256 = accepted_export_sha256
+        self.studio_export_runtime_root = Path(
+            studio_export_runtime_root or DEFAULT_STUDIO_EXPORT_RUNTIME_ROOT
+        ).resolve()
 
     def _workspace_dir(self, workspace_id: str) -> Path:
         if not re.fullmatch(r"research_workspace:[a-f0-9]{20}", workspace_id):
@@ -403,14 +412,30 @@ class ResearchModesManager:
             raise _error("ANALYSIS_NOT_FOUND", "External analysis was not found.", 404)
         return self._workspace_dir(workspace_id) / "imports" / _safe_component(analysis_id)
 
-    def _validate_source_pack(self) -> dict[str, Any]:
-        if not self.source_pack_path.is_file():
+    def _source_pack_identity(self, export_id: str | None) -> tuple[str, Path, str | None]:
+        selected = export_id or self.accepted_export_id
+        if selected == self.accepted_export_id:
+            return selected, self.source_pack_path, self.accepted_export_sha256
+        if not re.fullmatch(r"combined_chatgpt_export:[a-f0-9]{20}", selected):
+            raise _error("SOURCE_PACK_NOT_FOUND", "The selected Studio combined export is unavailable.", 404)
+        path = (
+            self.studio_export_runtime_root
+            / _safe_component(selected)
+            / "combined_chatgpt_input_pack.zip"
+        ).resolve()
+        if path.parent.parent != self.studio_export_runtime_root:
+            raise _error("SOURCE_PACK_NOT_FOUND", "The selected Studio combined export is unavailable.", 404)
+        return selected, path, None
+
+    def _validate_source_pack(self, export_id: str | None = None) -> dict[str, Any]:
+        selected_export_id, source_pack_path, accepted_sha256 = self._source_pack_identity(export_id)
+        if not source_pack_path.is_file():
             raise _error("SOURCE_PACK_NOT_FOUND", "The accepted Studio combined export is unavailable.", 409)
-        zip_sha = _sha256_file(self.source_pack_path)
-        if self.accepted_export_sha256 and zip_sha != self.accepted_export_sha256:
+        zip_sha = _sha256_file(source_pack_path)
+        if accepted_sha256 and zip_sha != accepted_sha256:
             raise _error("SOURCE_PACK_INVALID", "The accepted Studio combined export checksum does not match.", 409)
         try:
-            with zipfile.ZipFile(self.source_pack_path) as archive:
+            with zipfile.ZipFile(source_pack_path) as archive:
                 names = archive.namelist()
                 if len(names) != len(set(names)):
                     raise _error("SOURCE_PACK_INVALID", "Source pack contains duplicate paths.")
@@ -429,12 +454,12 @@ class ResearchModesManager:
         if (
             manifest.get("schema_name") != PACK_SCHEMA_NAME
             or manifest.get("schema_version") != PACK_SCHEMA_VERSION
-            or manifest.get("combined_export_id") != self.accepted_export_id
+            or manifest.get("combined_export_id") != selected_export_id
             or manifest.get("status") != "COMPLETE"
         ):
             raise _error("SOURCE_PACK_INVALID", "The Studio combined export identity is not accepted.", 409)
         return {
-            "export_id": self.accepted_export_id,
+            "export_id": selected_export_id,
             "created_at": manifest.get("created_at") or manifest.get("generated_at") or manifest.get("export_created_at"),
             "zip_sha256": zip_sha,
             "manifest_sha256": _sha256_bytes(manifest_bytes),
@@ -443,10 +468,25 @@ class ResearchModesManager:
             "combined_coverage": manifest.get("combined_coverage", {}),
             "known_missing_data": manifest.get("known_missing_data", []),
             "entry_count": len(names),
+            "_source_pack_path": source_pack_path,
         }
 
     def list_sources(self) -> dict[str, Any]:
-        source = self._validate_source_pack()
+        export_ids = [self.accepted_export_id]
+        if self.studio_export_runtime_root.is_dir():
+            for path in sorted(self.studio_export_runtime_root.glob("*/combined_chatgpt_input_pack.zip")):
+                candidate = "combined_chatgpt_export:" + path.parent.name.removeprefix(
+                    "combined_chatgpt_export_"
+                )
+                if re.fullmatch(r"combined_chatgpt_export:[a-f0-9]{20}", candidate):
+                    export_ids.append(candidate)
+        sources = []
+        for export_id in dict.fromkeys(export_ids):
+            try:
+                sources.append(self._validate_source_pack(export_id))
+            except ResearchModesError:
+                if export_id == self.accepted_export_id:
+                    raise
         return {
             "combined_exports": [{
                 "export_id": source["export_id"],
@@ -464,7 +504,7 @@ class ResearchModesManager:
                 ],
                 "coverage": source["combined_coverage"],
                 "known_missing_data": source["known_missing_data"],
-            }]
+            } for source in sources]
         }
 
     def list_workspaces(self) -> dict[str, Any]:
@@ -506,7 +546,11 @@ class ResearchModesManager:
             raise _error("INVALID_REQUEST", "Market Discovery does not accept an owned-channel target.")
         else:
             target = None
-        source = self._validate_source_pack()
+        selected_export_id = str(payload.get("selected_combined_export_id") or self.accepted_export_id)
+        source = self._validate_source_pack(selected_export_id)
+        refresh_lineage = payload.get("refresh_lineage") or {}
+        if not isinstance(refresh_lineage, dict):
+            raise _error("INVALID_REQUEST", "Refresh lineage must be an object.")
         available = {item.get("dataset_id") for item in source["selected_datasets"]}
         if not set(selected_dataset_ids).issubset(available):
             raise _error("INVALID_REQUEST", "A selected dataset is not present in the accepted export.")
@@ -523,6 +567,7 @@ class ResearchModesManager:
             "selected_dataset_ids": selected_dataset_ids,
             "target_owned_channel": target,
             "selected_public_sources": selected_public_sources,
+            "refresh_lineage": refresh_lineage,
         }
         workspace_id = "research_workspace:" + _sha256_bytes(_canonical_bytes(identity))[:20]
         workspace_dir = self._workspace_dir(workspace_id)
@@ -544,6 +589,7 @@ class ResearchModesManager:
             "target_owned_channel": target,
             "selected_public_sources": selected_public_sources,
             "dataset_purpose_context": _dataset_purpose_context(source, selected_dataset_ids),
+            "refresh_lineage": refresh_lineage,
             "source_manifest_checksums": {
                 "combined_export_zip_sha256": source["zip_sha256"],
                 "combined_export_manifest_sha256": source["manifest_sha256"],
@@ -566,7 +612,7 @@ class ResearchModesManager:
             "pack_sha256": "0" * 64,
         }
         Draft202012Validator(WORKSPACE_SCHEMA).validate(manifest)
-        with zipfile.ZipFile(self.source_pack_path) as source_archive:
+        with zipfile.ZipFile(source["_source_pack_path"]) as source_archive:
             files = {
                 f"input/{name}": source_archive.read(name)
                 for name in source_archive.namelist()

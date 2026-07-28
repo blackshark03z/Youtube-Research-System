@@ -26,11 +26,11 @@ def canonical_bytes(value: object) -> bytes:
     ).encode("utf-8")
 
 
-def build_source_pack(path: Path) -> dict:
+def build_source_pack(path: Path, *, export_id: str = EXPORT_ID) -> dict:
     manifest = {
         "schema_name": "combined_chatgpt_input_pack_manifest",
         "schema_version": "1.0.0",
-        "combined_export_id": EXPORT_ID,
+        "combined_export_id": export_id,
         "status": "COMPLETE",
         "created_at": "2026-07-23T00:00:00Z",
         "selected_datasets": [
@@ -141,6 +141,39 @@ def test_source_registry_returns_only_safe_accepted_identity(manager: ResearchMo
     assert "credential" not in json.dumps(source, ensure_ascii=False).casefold()
 
 
+def test_dynamic_studio_export_can_create_new_workspace_revision(tmp_path: Path) -> None:
+    original = tmp_path / "original.zip"
+    build_source_pack(original)
+    dynamic_id = "combined_chatgpt_export:" + "d" * 20
+    studio_root = tmp_path / "studio-exports"
+    dynamic_path = (
+        studio_root
+        / dynamic_id.replace(":", "_")
+        / "combined_chatgpt_input_pack.zip"
+    )
+    dynamic_path.parent.mkdir(parents=True)
+    build_source_pack(dynamic_path, export_id=dynamic_id)
+    manager = ResearchModesManager(
+        tmp_path / "runtime",
+        source_pack_path=original,
+        accepted_export_id=EXPORT_ID,
+        accepted_export_sha256=hashlib.sha256(original.read_bytes()).hexdigest(),
+        studio_export_runtime_root=studio_root,
+    )
+
+    sources = manager.list_sources()["combined_exports"]
+    assert {item["export_id"] for item in sources} == {EXPORT_ID, dynamic_id}
+    request = payload("CHANNEL_CONTINUATION")
+    request["selected_combined_export_id"] = dynamic_id
+    workspace, created = manager.create_workspace(request)
+
+    assert created is True
+    assert workspace["selected_combined_export_id"] == dynamic_id
+    assert workspace["source_manifest_checksums"]["combined_export_zip_sha256"] == hashlib.sha256(
+        dynamic_path.read_bytes()
+    ).hexdigest()
+
+
 @pytest.mark.parametrize("mode", ["CHANNEL_CONTINUATION", "MARKET_DISCOVERY"])
 def test_each_mode_creates_one_ready_workspace_and_pack(manager: ResearchModesManager, mode: str) -> None:
     workspace = create(manager, mode)
@@ -163,6 +196,9 @@ def test_research_modes_ui_reads_recorded_dataset_purpose_context() -> None:
     assert "dataset_purpose_context" in RESEARCH_MODES_PAGE
     assert "Mục đích dataset đã ghi" in RESEARCH_MODES_PAGE
     assert "Mục đích tại thời điểm tạo: chưa được lưu chính thức" in RESEARCH_MODES_PAGE
+    assert "sources:[]" in RESEARCH_MODES_PAGE
+    assert "sourceForWorkspace" in RESEARCH_MODES_PAGE
+    assert "state.source=sourceForWorkspace(selectedWorkspace())" in RESEARCH_MODES_PAGE
 
 
 def test_workspace_requires_explicit_mode(manager: ResearchModesManager) -> None:

@@ -842,6 +842,7 @@ class BulkPublicDataService:
         *,
         client: Any | None = None,
         resume_job: Mapping[str, Any] | None = None,
+        plan_lineage: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         batch = self._read(batch_id)
         payload = payload or {}
@@ -862,6 +863,8 @@ class BulkPublicDataService:
                 estimated_requests,
             )
             batch["confirmation"] = confirmation
+            if plan_lineage:
+                batch["research_plan_lineage"] = dict(plan_lineage)
             job, state = self._new_job(batch, confirmation)
             batch["status"] = "COLLECTING"
             batch["collection_job_id"] = job["job_id"]
@@ -1468,6 +1471,11 @@ class BulkPublicDataService:
             parent_dataset_id=None,
             status="COMPLETED",
             request_budget=confirmation["request_budget"],
+            plan_lineage=(
+                dict(batch["research_plan_lineage"])
+                if isinstance(batch.get("research_plan_lineage"), Mapping)
+                else None
+            ),
         )
         checkpoint_path = self.manager._checkpoint_path(job["job_id"])
         if checkpoint_path.exists():

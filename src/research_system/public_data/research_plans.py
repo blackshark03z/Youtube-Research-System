@@ -210,7 +210,15 @@ def _enum_list(value: Any, field: str, allowed: set[str], *, required: bool = Tr
 
 def _scope(payload: Mapping[str, Any]) -> dict[str, Any]:
     requested = payload.get("collection_scope") if isinstance(payload.get("collection_scope"), Mapping) else {}
-    source_id = _text(requested.get("source_id") or payload.get("source_id") or "", "Collection source", 160)
+    raw_source_ids = requested.get("source_ids") or payload.get("source_ids") or []
+    source_ids = _string_list(raw_source_ids, "Collection sources", required=False, limit=160)
+    source_id = _text(
+        requested.get("source_id") or payload.get("source_id") or (source_ids[0] if source_ids else ""),
+        "Collection source",
+        160,
+    )
+    if source_id not in source_ids:
+        source_ids.insert(0, source_id)
     def bounded_int(key: str, default: int, maximum: int) -> int:
         try:
             value = int(requested.get(key, payload.get(key, default)) or default)
@@ -230,6 +238,7 @@ def _scope(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
     return {
         "source_id": source_id,
+        "source_ids": source_ids,
         "latest_video_limit": max_results,
         "max_pages": max_pages,
         "max_results": max_results,
@@ -380,8 +389,8 @@ class PublicResearchPlanService:
         )
         scope = _scope(payload)
         source_ids = {source["source_id"] for source in selected_sources}
-        if scope["source_id"] not in source_ids:
-            raise PublicDataError("PUBLIC_RESEARCH_PLAN_INVALID", "Collection scope must use one selected source.")
+        if not set(scope["source_ids"]).issubset(source_ids):
+            raise PublicDataError("PUBLIC_RESEARCH_PLAN_INVALID", "Collection scope must use selected sources only.")
         now = self._now()
         plan_id = str(payload.get("plan_id") or "")
         revision = 1

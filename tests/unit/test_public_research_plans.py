@@ -211,6 +211,100 @@ def test_owner_collection_requires_confirmed_plan_and_writes_plan_lineage(tmp_pa
     assert row["views"] == "2000"
 
 
+def test_multi_source_plan_publishes_one_plan_backed_bulk_dataset_with_bounded_requests(
+    tmp_path: Path,
+) -> None:
+    manager = service(tmp_path)
+    first = registered_source(manager)
+    second_channel_id = "UC" + "Q" * 22
+    second = manager.register_source(
+        {
+            "source_mode": "CHANNEL",
+            "label": "Second reference",
+            "channel": second_channel_id,
+        }
+    )["source"]
+    request = plan_payload(first)
+    question = request["research_questions"][0]
+    request["selected_sources"].append(
+        {
+            "source_id": second["source_id"],
+            "source_identity": second_channel_id,
+            "source_label": second["label"],
+            "source_mode": "CHANNEL_SOURCE",
+            "source_origin": "Owner supplied",
+            "source_role": "COMPARISON_CHANNEL",
+            "rationale": "Cung cap doi chieu cong khai thu hai.",
+            "supports_questions": [question],
+        }
+    )
+    request["collection_scope"].update(
+        {
+            "source_ids": [first["source_id"], second["source_id"]],
+            "request_budget": 10,
+            "max_pages": 1,
+            "max_results": 1,
+            "playlist_collection": False,
+        }
+    )
+    video_ids = {
+        CID: "planvid0011",
+        second_channel_id: "planvid0022",
+    }
+
+    def channels(params: dict) -> dict:
+        channel_id = params["id"]
+        item = channel_api_payload()["items"][0]
+        item = json.loads(json.dumps(item))
+        item["id"] = channel_id
+        item["snippet"]["title"] = "Reference " + channel_id[-2:]
+        item["contentDetails"]["relatedPlaylists"]["uploads"] = "UU_" + channel_id[-8:]
+        return {"items": [item]}
+
+    def playlist_items(params: dict) -> dict:
+        channel_id = next(
+            item for item in video_ids if params["playlistId"] == "UU_" + item[-8:]
+        )
+        return {
+            "items": [
+                {
+                    "snippet": {"position": 0, "playlistId": params["playlistId"]},
+                    "contentDetails": {"videoId": video_ids[channel_id]},
+                }
+            ]
+        }
+
+    def videos(params: dict) -> dict:
+        items = []
+        for video_id in str(params["id"]).split(","):
+            channel_id = next(key for key, value in video_ids.items() if value == video_id)
+            item = video_api_payload()["items"][0]
+            item = json.loads(json.dumps(item))
+            item["id"] = video_id
+            item["snippet"]["channelId"] = channel_id
+            items.append(item)
+        return {"items": items}
+
+    client = QueueClient(
+        {
+            "channels": channels,
+            "playlistItems": playlist_items,
+            "videos": videos,
+        }
+    )
+    draft = manager.save_research_plan(request)
+    confirmed = manager.confirm_research_plan(draft["plan_id"], {"accepted": True})
+    result = manager.collect_from_research_plan(confirmed["plan_id"], client=client)
+
+    assert result["research_plan"]["status"] == "COMPLETED"
+    assert len(result["research_plan"]["resulting_datasets"]) == 1
+    assert result["job"]["official_request_count"] <= 10
+    assert 1 <= result["job"]["resolution_request_count"] <= 2
+    assert result["dataset"]["manifest"]["dataset_id"] == result["research_plan"]["resulting_datasets"][0]
+    assert result["dataset"]["research_plan_lineage"]["plan_id"] == confirmed["plan_id"]
+    assert result["batch"]["confirmation"]["minimum_public_views"] == 1000
+
+
 def test_api_candidate_discovery_is_snapshot_only_and_has_no_recommendation_language(tmp_path: Path) -> None:
     client = QueueClient({
         "search": {"items": [{
