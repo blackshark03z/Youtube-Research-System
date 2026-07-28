@@ -539,6 +539,15 @@ function renderSelectedImports(){
     ? `<div class="owner-note"><strong>Phản hồi đã nhập cho mục tiêu này</strong></div>${imports.map(item=>renderImportCard(workspace,item)).join("")}`
     : "<div class=\"owner-note\"><p>Chưa có kết quả ChatGPT nào được nhập cho mục tiêu này.</p></div>";
 }
+function displayLabelEncodingStatus(workspace){
+  if((workspace.refresh_lineage||{}).correction_reason==="NON_ASCII_SOURCE_LABEL_ENCODING_FIX"){
+    return "CORRECTED_NON_ASCII_SOURCE_LABEL";
+  }
+  const sources=workspace.selected_public_sources||[];
+  return sources.some(value=>String(value).includes("?????")||String(value).includes("\ufffd"))
+    ? "HISTORICAL_KNOWN_DISPLAY_LABEL_ENCODING_DEFECT"
+    : "NO_KNOWN_DEFECT";
+}
 function renderHistory(){
   if(!state.workspaces.length){
     $("workspaceHistory").innerHTML="<div class=\"owner-note\"><p>Chưa có bộ dữ liệu nào. Không có workspace nào được tạo tự động.</p></div>";
@@ -581,6 +590,8 @@ function renderHistory(){
             ["selected_dataset_ids",(item.selected_dataset_ids||[]).join(", ")],
             ["target_owned_channel",JSON.stringify(item.target_owned_channel||{})],
             ["selected_public_sources",(item.selected_public_sources||[]).join(", ")],
+            ["display_label_encoding",displayLabelEncodingStatus(item)],
+            ["refresh_lineage",JSON.stringify(item.refresh_lineage||{})],
             ["source_manifest_checksums",JSON.stringify(item.source_manifest_checksums||{})],
             ["pack_sha256",item.pack_sha256]
           ])}

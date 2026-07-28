@@ -632,6 +632,10 @@ def test_ui_hides_technical_state_behind_disclosures_and_uses_owner_labels() -> 
     assert "<summary>Chi tiết kỹ thuật</summary>" in RESEARCH_MODES_PAGE
     assert "workspace_id" in RESEARCH_MODES_PAGE
     assert "source_manifest_checksums" in RESEARCH_MODES_PAGE
+    assert "display_label_encoding" in RESEARCH_MODES_PAGE
+    assert "HISTORICAL_KNOWN_DISPLAY_LABEL_ENCODING_DEFECT" in RESEARCH_MODES_PAGE
+    assert "refresh_lineage" in RESEARCH_MODES_PAGE
+    assert "NON_ASCII_SOURCE_LABEL_ENCODING_FIX" in RESEARCH_MODES_PAGE
     assert "Sẵn sàng" in RESEARCH_MODES_PAGE
     assert "Đã gửi ra ngoài" in RESEARCH_MODES_PAGE
     assert "Phân tích bên ngoài" in RESEARCH_MODES_PAGE
