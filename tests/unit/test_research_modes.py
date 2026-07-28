@@ -195,6 +195,27 @@ def test_corrupt_non_ascii_source_label_is_recovered_from_accepted_export(manage
     path = manager._workspace_dir(workspace["workspace_id"]) / "workspace.json"
     assert "경제초고수".encode("utf-8") in path.read_bytes()
     assert b"?????" not in path.read_bytes()
+    assert b"\xef\xbf\xbd" not in path.read_bytes()
+
+
+@pytest.mark.parametrize("title", [
+    "Kênh nghiên cứu Việt Nam",
+    "日本語の研究タイトル",
+    "Café déjà vu",
+    "Mixed 🌍 경제초고수",
+])
+def test_workspace_json_round_trips_multilingual_text(manager: ResearchModesManager, title: str) -> None:
+    request = payload("MARKET_DISCOVERY")
+    request["title"] = title
+    request["selected_public_sources"] = [title]
+
+    workspace, created = manager.create_workspace(request)
+    path = manager._workspace_dir(workspace["workspace_id"]) / "workspace.json"
+
+    assert created is True
+    assert json.loads(path.read_text(encoding="utf-8"))["title"] == title
+    assert title.encode("utf-8") in path.read_bytes()
+    assert b"\xef\xbf\xbd" not in path.read_bytes()
 
 
 @pytest.mark.parametrize("mode", ["CHANNEL_CONTINUATION", "MARKET_DISCOVERY"])
