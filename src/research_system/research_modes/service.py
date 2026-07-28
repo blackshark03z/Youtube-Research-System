@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -726,6 +727,25 @@ class ResearchModesManager:
         if not path.is_file():
             raise _error("ANALYSIS_NOT_FOUND", "External analysis was not found.", 404)
         return json.loads(path.read_text(encoding="utf-8"))
+
+    def download_original_analysis(self, workspace_id: str, analysis_id: str) -> dict[str, Any]:
+        analysis = self.get_analysis(workspace_id, analysis_id)
+        analysis_dir = self._analysis_dir(workspace_id, analysis_id)
+        original_files = sorted(analysis_dir.glob("original.*"))
+        if not original_files:
+            raise _error("ANALYSIS_NOT_FOUND", "External analysis original file was not found.", 404)
+        original_path = original_files[0]
+        suffix = original_path.suffix.lower()
+        content_type = {
+            ".md": "text/markdown; charset=utf-8",
+            ".txt": "text/plain; charset=utf-8",
+            ".json": "application/json; charset=utf-8",
+        }.get(suffix, mimetypes.guess_type(original_path.name)[0] or "application/octet-stream")
+        return {
+            "body_bytes": original_path.read_bytes(),
+            "content_type": content_type,
+            "filename": analysis.get("original_filename", original_path.name),
+        }
 
     def review_item(self, workspace_id: str, analysis_id: str, item_id: str, disposition: str) -> dict[str, Any]:
         if disposition not in DISPOSITIONS:

@@ -348,6 +348,20 @@ def test_identical_import_is_immutable_and_idempotent(manager: ResearchModesMana
     assert manager.get_workspace(workspace["workspace_id"])["external_analysis_import_count"] == 1
 
 
+def test_original_external_analysis_download_returns_stored_upload(manager: ResearchModesManager) -> None:
+    workspace = create(manager)
+    body = b"# Observations\n- Saved external response"
+    analysis, _ = manager.import_analysis(
+        workspace["workspace_id"], import_payload("response.md", body)
+    )
+
+    download = manager.download_original_analysis(workspace["workspace_id"], analysis["analysis_id"])
+
+    assert download["body_bytes"] == body
+    assert download["filename"] == "response.md"
+    assert download["content_type"] == "text/markdown; charset=utf-8"
+
+
 @pytest.mark.parametrize("disposition", sorted(modes_service.DISPOSITIONS))
 def test_owner_can_mark_each_supported_disposition(
     manager: ResearchModesManager, disposition: str
@@ -421,14 +435,36 @@ def test_workspace_and_import_history_preserve_lineage(manager: ResearchModesMan
 
 
 def test_ui_has_responsive_bounded_layout_and_all_owner_actions() -> None:
-    assert "repeat(auto-fit,minmax(min(100%,360px),1fr))" in RESEARCH_MODES_PAGE
+    assert "repeat(auto-fit,minmax(320px,1fr))" in RESEARCH_MODES_PAGE
+    assert "repeat(auto-fit,minmax(300px,1fr))" in RESEARCH_MODES_PAGE
     assert "@media(max-width:720px)" in RESEARCH_MODES_PAGE
     assert "overflow-x:auto" in RESEARCH_MODES_PAGE
-    assert "Research Modes" in RESEARCH_MODES_PAGE
-    assert "Register sent externally" in RESEARCH_MODES_PAGE
-    assert "Import as unverified" in RESEARCH_MODES_PAGE
-    assert "Prepare unverified draft intake" in RESEARCH_MODES_PAGE
-    assert "EXTERNAL_ANALYSIS" in RESEARCH_MODES_PAGE
+    assert "min-width:0" in RESEARCH_MODES_PAGE
+    assert "Tôi muốn nghiên cứu điều gì?" in RESEARCH_MODES_PAGE
+    assert "Gửi dữ liệu đã chuẩn bị sang ChatGPT như thế nào?" in RESEARCH_MODES_PAGE
+    assert "Đưa câu trả lời của ChatGPT quay lại ở đâu?" in RESEARCH_MODES_PAGE
+    assert "Đánh dấu đã gửi cho ChatGPT" in RESEARCH_MODES_PAGE
+    assert "Chọn file kết quả" in RESEARCH_MODES_PAGE
+    assert "Nhập để xem xét" in RESEARCH_MODES_PAGE
+    assert "Tạo bộ dữ liệu khác — Nâng cao" in RESEARCH_MODES_PAGE
+    assert "Tải bản gốc" in RESEARCH_MODES_PAGE
+    assert "download-original" in RESEARCH_MODES_PAGE
+
+
+def test_ui_hides_technical_state_behind_disclosures_and_uses_owner_labels() -> None:
+    assert "<summary>Chi tiết kỹ thuật</summary>" in RESEARCH_MODES_PAGE
+    assert "workspace_id" in RESEARCH_MODES_PAGE
+    assert "source_manifest_checksums" in RESEARCH_MODES_PAGE
+    assert "Sẵn sàng" in RESEARCH_MODES_PAGE
+    assert "Đã gửi ra ngoài" in RESEARCH_MODES_PAGE
+    assert "Phân tích bên ngoài" in RESEARCH_MODES_PAGE
+    assert "Chưa kiểm chứng" in RESEARCH_MODES_PAGE
+    assert "Chờ xem xét" in RESEARCH_MODES_PAGE
+    assert "Giữ lại để xem xét" in RESEARCH_MODES_PAGE
+    assert "Cần kiểm chứng nguồn" in RESEARCH_MODES_PAGE
+    assert "Sẵn sàng đưa vào bước nghiên cứu thủ công" in RESEARCH_MODES_PAGE
+    assert "selectedWorkspaceId" in RESEARCH_MODES_PAGE
+    assert "mode===\"CHANNEL_CONTINUATION\"" in RESEARCH_MODES_PAGE
 
 
 def test_v2_routes_create_list_download_import_review_and_intake(manager: ResearchModesManager) -> None:
@@ -458,9 +494,17 @@ def test_v2_routes_create_list_download_import_review_and_intake(manager: Resear
     assert status == 201
     analysis = imported["analysis"]
     item = analysis["items"][0]
+    encoded_analysis = analysis["analysis_id"].replace(":", "%3A")
+    original_download = ui_server.dispatch_v2_request(
+        "GET",
+        f"/api/v2/research-modes/workspaces/{encoded_workspace}/imports/{encoded_analysis}/download-original",
+        context=context,
+    )
+    assert original_download[1]["__binary__"] == b"# Possible topics\n- One"
+    assert original_download[1]["filename"] == "response.md"
     path = (
         f"/api/v2/research-modes/workspaces/{encoded_workspace}/imports/"
-        f"{analysis['analysis_id'].replace(':', '%3A')}/items/{item['item_id'].replace(':', '%3A')}/review"
+        f"{encoded_analysis}/items/{item['item_id'].replace(':', '%3A')}/review"
     )
     assert ui_server.dispatch_v2_request(
         "POST", path, {"disposition": "KEEP_FOR_REVIEW"}, context=context

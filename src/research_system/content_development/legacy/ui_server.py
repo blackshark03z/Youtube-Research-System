@@ -1217,6 +1217,13 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                         return (201 if created else 200), {"analysis": result, "created": created}
                     if len(parts) >= 7 and parts[5] == "imports":
                         analysis_id = urllib.parse.unquote(parts[6])
+                        if method == "GET" and len(parts) == 8 and parts[7] == "download-original":
+                            download = manager.download_original_analysis(workspace_id, analysis_id)
+                            return 200, {
+                                "__binary__": download["body_bytes"],
+                                "content_type": download["content_type"],
+                                "filename": download["filename"],
+                            }
                         if method == "POST" and len(parts) == 8 and parts[7] == "draft-intake":
                             return 201, manager.prepare_draft_intake(
                                 workspace_id, analysis_id, payload or {}
