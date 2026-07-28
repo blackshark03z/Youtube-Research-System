@@ -68,6 +68,8 @@ RESEARCH_MODES_PAGE = r"""<!doctype html>
     .technical-details { border:1px solid #e3e7ed; border-radius:8px; padding:11px 12px; background:#f8fafc; min-width:0; }
     .technical-details > summary { color:#405168; }
     .technical-body { margin-top:12px; display:grid; gap:10px; }
+    .technical-details .details-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); }
+    .technical-details .machine { display:block; min-width:0; max-width:100%; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-all; }
     .advanced-body { margin-top:14px; display:grid; gap:14px; }
     .owner-note { background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; display:grid; gap:8px; min-width:0; }
     @media(max-width:720px) {

@@ -636,6 +636,10 @@ def test_ui_hides_technical_state_behind_disclosures_and_uses_owner_labels() -> 
     assert "HISTORICAL_KNOWN_DISPLAY_LABEL_ENCODING_DEFECT" in RESEARCH_MODES_PAGE
     assert "refresh_lineage" in RESEARCH_MODES_PAGE
     assert "NON_ASCII_SOURCE_LABEL_ENCODING_FIX" in RESEARCH_MODES_PAGE
+    assert ".technical-details .details-grid" in RESEARCH_MODES_PAGE
+    assert "minmax(min(100%,360px),1fr)" in RESEARCH_MODES_PAGE
+    assert ".technical-details .machine" in RESEARCH_MODES_PAGE
+    assert "word-break:break-all" in RESEARCH_MODES_PAGE
     assert "Sẵn sàng" in RESEARCH_MODES_PAGE
     assert "Đã gửi ra ngoài" in RESEARCH_MODES_PAGE
     assert "Phân tích bên ngoài" in RESEARCH_MODES_PAGE
