@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.youtube-studio/schemas/research_mode_workspace/1.0.0",
+  "title": "Research Mode Workspace",
+  "type": "object",
+  "required": [
+    "schema_name",
+    "schema_version",
+    "workspace_id",
+    "mode",
+    "title",
+    "created_at",
+    "updated_at",
+    "selected_combined_export_id",
+    "selected_dataset_ids",
+    "source_manifest_checksums",
+    "workspace_status",
+    "external_analysis_import_count",
+    "owner_review_status",
+    "no_analysis_declaration",
+    "pack_sha256"
+  ],
+  "properties": {
+    "schema_name": {"const": "research_mode_workspace"},
+    "schema_version": {"const": "1.0.0"},
+    "workspace_id": {"type": "string", "pattern": "^research_workspace:[a-f0-9]{20}$"},
+    "mode": {"enum": ["CHANNEL_CONTINUATION", "MARKET_DISCOVERY"]},
+    "workspace_status": {"enum": ["READY", "SENT_EXTERNALLY", "RESPONSE_IMPORTED"]},
+    "external_analysis_import_count": {"type": "integer", "minimum": 0},
+    "owner_review_status": {"enum": ["NOT_STARTED", "PENDING", "IN_REVIEW"]},
+    "pack_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  }
+}

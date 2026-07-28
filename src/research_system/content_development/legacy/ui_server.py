@@ -20,6 +20,8 @@ from typing import Any
 
 from ...public_data import PublicDataError, PublicDataManager
 from ...public_data.ui import PUBLIC_DATA_PAGE
+from ...research_modes import ResearchModesError, ResearchModesManager
+from ...research_modes.ui import RESEARCH_MODES_PAGE
 from . import bounded_provider_evidence, bounded_research_foundation, channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger, owner_research_brief_flow, research_brief_content_adapter, research_execution_plan
 
 
@@ -938,6 +940,7 @@ def build_app_context(
     research_provider_client=None,
     research_environment=None,
     public_data_manager=None,
+    research_modes_manager=None,
 ) -> dict:
     resolved_root = Path(root or ROOT).resolve()
     return {
@@ -959,6 +962,9 @@ def build_app_context(
         "research_provider_client": research_provider_client,
         "research_environment": research_environment,
         "public_data_manager": public_data_manager or PublicDataManager(resolved_root),
+        "research_modes_manager": (
+            research_modes_manager or ResearchModesManager(resolved_root)
+        ),
     }
 
 
@@ -1187,6 +1193,50 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
         raise _v2_error("INVALID_REQUEST", "Invalid v2 route.", 404)
 
     try:
+        if parts[:3] == ["api", "v2", "research-modes"]:
+            manager = ctx["research_modes_manager"]
+            try:
+                if method == "GET" and parts == ["api", "v2", "research-modes", "sources"]:
+                    return 200, manager.list_sources()
+                if parts == ["api", "v2", "research-modes", "workspaces"]:
+                    if method == "GET":
+                        return 200, manager.list_workspaces()
+                    if method == "POST":
+                        result, created = manager.create_workspace(payload or {})
+                        return (201 if created else 200), {"workspace": result, "created": created}
+                if len(parts) >= 5 and parts[:4] == ["api", "v2", "research-modes", "workspaces"]:
+                    workspace_id = urllib.parse.unquote(parts[4])
+                    if method == "GET" and len(parts) == 5:
+                        return 200, manager.get_workspace(workspace_id)
+                    if method == "GET" and len(parts) == 6 and parts[5] == "download":
+                        return 200, manager.download_pack(workspace_id)
+                    if method == "POST" and len(parts) == 6 and parts[5] == "sent":
+                        return 200, manager.mark_sent(workspace_id)
+                    if method == "POST" and len(parts) == 6 and parts[5] == "imports":
+                        result, created = manager.import_analysis(workspace_id, payload or {})
+                        return (201 if created else 200), {"analysis": result, "created": created}
+                    if len(parts) >= 7 and parts[5] == "imports":
+                        analysis_id = urllib.parse.unquote(parts[6])
+                        if method == "POST" and len(parts) == 8 and parts[7] == "draft-intake":
+                            return 201, manager.prepare_draft_intake(
+                                workspace_id, analysis_id, payload or {}
+                            )
+                        if (
+                            method == "POST"
+                            and len(parts) == 10
+                            and parts[7] == "items"
+                            and parts[9] == "review"
+                        ):
+                            return 200, manager.review_item(
+                                workspace_id,
+                                analysis_id,
+                                urllib.parse.unquote(parts[8]),
+                                (payload or {}).get("disposition", ""),
+                            )
+                raise _v2_error("NOT_FOUND", "Research Modes route was not found.", 404)
+            except ResearchModesError as exc:
+                raise _v2_error(exc.code, exc.message, exc.status) from exc
+
         if parts[:3] == ["api", "v2", "public-data"]:
             manager = ctx["public_data_manager"]
             try:
@@ -2128,6 +2178,7 @@ HTML_PAGE = r"""<!doctype html>
           <button type="button" class="workspace-tab" id="navWorkflowBtn" data-workspace="workflow">Content Workflow</button>
           <button type="button" class="workspace-tab" id="navAnalyticsBtn" data-workspace="analytics">Analytics</button>
           <a class="workspace-tab" href="/public-data">Public Data</a>
+          <a class="workspace-tab" href="/research-modes">Research Modes</a>
         </div>
       </section>
       <section class="panel">
@@ -7982,6 +8033,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/public-data":
                 body = PUBLIC_DATA_PAGE.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if parsed.path == "/research-modes":
+                body = RESEARCH_MODES_PAGE.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))

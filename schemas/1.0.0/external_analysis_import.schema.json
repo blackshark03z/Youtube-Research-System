@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.youtube-studio/schemas/external_analysis_import/1.0.0",
+  "title": "Strict External Analysis Import",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_name", "schema_version", "sections"],
+  "properties": {
+    "schema_name": {"const": "external_analysis_import"},
+    "schema_version": {"const": "1.0.0"},
+    "sections": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "observations": {"type": "array", "items": {"type": "string"}},
+        "hypotheses": {"type": "array", "items": {"type": "string"}},
+        "recommendations": {"type": "array", "items": {"type": "string"}},
+        "possible_topics": {"type": "array", "items": {"type": "string"}},
+        "source_research_requirements": {"type": "array", "items": {"type": "string"}},
+        "factual_claims_requiring_verification": {"type": "array", "items": {"type": "string"}},
+        "provisional_outlines": {"type": "array", "items": {"type": "string"}},
+        "unresolved_questions": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

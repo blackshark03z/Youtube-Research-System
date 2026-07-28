@@ -70,7 +70,7 @@ PUBLIC_DATA_PAGE = r"""<!doctype html>
   </style>
 </head>
 <body>
-  <header class="topbar"><div class="topbar-inner"><div><h1>Public Data</h1><div class="meta">Research System</div></div><a href="/">Back to workspace</a></div></header>
+  <header class="topbar"><div class="topbar-inner"><div><h1>Public Data</h1><div class="meta">Research System</div></div><div class="row"><a href="/research-modes">Research Modes</a><a href="/">Back to workspace</a></div></div></header>
   <main class="layout">
     <section class="panel" aria-labelledby="connectionHeading">
       <div class="split"><div><h2 id="connectionHeading">Public Connection</h2><div id="connectionSummary" class="meta">Loading...</div></div><div id="connectionPill" class="pill">CHECKING</div></div>

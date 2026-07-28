@@ -31,17 +31,18 @@ pass.
 
 ## Approved Future Usage Zones
 
-The documentation-only
+The
 [Research and Learning Data Roadmap](../../studio-control/docs/RESEARCH_LEARNING_DATA_ROADMAP.md)
-defines two future owner modes:
+defines two owner modes:
 
 - **Channel Continuation Research** combines authorized owned-channel data with
   bounded public-market evidence.
 - **Market and Trend Discovery** evaluates public market, competitor, niche,
   topic, keyword, and trend evidence.
 
-Neither mode is implemented by this documentation milestone. External ChatGPT
-analysis remains outside the tool and requires operator review before any
-bounded import. Both future modes must still enter this existing Research Brief
-and Content Workflow; neither may auto-approve a topic or alter Production
-Package 1.0.0.
+Both modes now prepare portable workspaces and accept bounded, immutable external
+analysis imports. External ChatGPT remains outside the tool, and imported
+material remains `EXTERNAL_ANALYSIS`, `UNVERIFIED`, and `PENDING`. A confirmed
+draft intake feeds only the existing manual Research entry boundary; it does not
+create a Brief, approve a topic, write Evidence Ledger claims, or alter
+Production Package 1.0.0.
