@@ -231,7 +231,7 @@ function purposeFor(workspace){
       return `Mục đích dataset đã ghi: ${recorded.research_objective||"chưa có mục tiêu đọc được"}${questions?` Câu hỏi: ${questions}`:""}`;
     }
     if(recorded.provenance_status==="CREATED_BEFORE_RESEARCH_PLAN_REQUIREMENT"){
-      return "Purpose was not formally recorded at collection time. Dataset này được tạo trước yêu cầu Research Plan.";
+      return "Mục đích tại thời điểm tạo: chưa được lưu chính thức. Dataset này được tạo trước yêu cầu Research Plan.";
     }
   }
   if(workspace.mode==="CHANNEL_CONTINUATION"){

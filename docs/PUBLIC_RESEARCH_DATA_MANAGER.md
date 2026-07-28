@@ -47,7 +47,7 @@ The post-acceptance Public Data interface is organized by task:
 - Start research -> New Research
 - Review plans -> Research Plans
 - Add source -> Sources
-- Collect data -> Collect Data, starting from a confirmed Research Plan
+- Thu dữ liệu -> starts from a confirmed Research Plan; raw controls stay under Công cụ kỹ thuật
 - Check progress -> Jobs
 - Download ZIP -> Datasets & Export
 - Use with external ChatGPT -> Research Modes

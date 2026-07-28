@@ -147,7 +147,7 @@ def test_each_mode_creates_one_ready_workspace_and_pack(manager: ResearchModesMa
 def test_research_modes_ui_reads_recorded_dataset_purpose_context() -> None:
     assert "dataset_purpose_context" in RESEARCH_MODES_PAGE
     assert "Mục đích dataset đã ghi" in RESEARCH_MODES_PAGE
-    assert "Purpose was not formally recorded at collection time" in RESEARCH_MODES_PAGE
+    assert "Mục đích tại thời điểm tạo: chưa được lưu chính thức" in RESEARCH_MODES_PAGE
 
 
 def test_workspace_requires_explicit_mode(manager: ResearchModesManager) -> None:

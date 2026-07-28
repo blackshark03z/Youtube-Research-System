@@ -11,7 +11,7 @@ def test_public_data_navigation_exposes_all_owner_sections() -> None:
     for href, label in (
         ('href="/public-data"', "Overview"),
         ('href="/public-data/sources"', "Sources"),
-        ('href="/public-data/collect"', "Collect Data"),
+        ('href="/public-data/collect"', "Thu dữ liệu"),
         ('href="/public-data/jobs"', "Jobs"),
         ('href="/public-data/datasets"', "Datasets &amp; Export"),
         ('href="/research-modes"', "Research Modes"),

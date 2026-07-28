@@ -529,7 +529,7 @@ def test_ui_contains_secure_connection_registry_jobs_coverage_and_export() -> No
     for marker in (
         'type="password"',
         "Sources",
-        "Collect Data",
+        "Thu dữ liệu",
         "Collection Jobs",
         "View dataset details",
         "Download research pack",

@@ -313,8 +313,8 @@ def test_ui_exposes_purpose_driven_owner_flow_and_hides_raw_collection_by_defaul
         "Bắt đầu nghiên cứu mới",
         "Nghiên cứu mới",
         "Kế hoạch nghiên cứu",
-        "Start from a confirmed Research Plan",
-        "Technical collection tools",
+        "Bắt đầu từ Research Plan đã xác nhận",
+        "Công cụ kỹ thuật",
         "Bạn đang muốn giải quyết việc gì?",
         "Bạn muốn dữ liệu giúp trả lời câu hỏi nào?",
         "Kết quả sẽ được dùng ở đâu?",
@@ -324,8 +324,8 @@ def test_ui_exposes_purpose_driven_owner_flow_and_hides_raw_collection_by_defaul
         "Thu bao nhiêu là đủ?",
         "Xác nhận kế hoạch",
         "Xác nhận và thu dữ liệu",
-        "Created before Research Plan requirement",
-        "Purpose was not formally recorded at collection time",
+        "Được tạo trước khi hệ thống bắt buộc ghi Research Plan",
+        "Mục đích tại thời điểm tạo: chưa được lưu chính thức",
     ]
     for value in required:
         assert value in PUBLIC_DATA_PAGE
