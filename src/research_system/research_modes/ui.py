@@ -102,16 +102,20 @@ RESEARCH_MODES_PAGE = r"""<!doctype html>
     </div>
   </section>
 
+  <section class="panel priority-data" aria-labelledby="dataHeading">
+    <h2 id="dataHeading">1. Dữ liệu đang dùng và cách cập nhật</h2>
+    <div id="selectedSummary" class="owner-note"><p>Đang tải bộ dữ liệu...</p></div>
+  </section>
+
   <section class="panel" aria-labelledby="goalHeading">
-    <h2 id="goalHeading">1. Tôi muốn nghiên cứu điều gì?</h2>
+    <h2 id="goalHeading">2. Tôi muốn nghiên cứu điều gì?</h2>
     <p class="muted">Chọn một thẻ mục tiêu có sẵn. Việc chọn thẻ chỉ đổi ngữ cảnh trên màn hình, không tạo workspace mới.</p>
     <div id="goalCards" class="cards" aria-live="polite"><p>Đang tải mục tiêu...</p></div>
   </section>
 
   <div class="step-grid">
     <section class="panel" aria-labelledby="sendHeading">
-      <h2 id="sendHeading">2. Gửi dữ liệu đã chuẩn bị sang ChatGPT như thế nào?</h2>
-      <div id="selectedSummary" class="owner-note"><p>Đang tải bộ dữ liệu...</p></div>
+      <h2 id="sendHeading">3. Gửi dữ liệu đã chuẩn bị sang ChatGPT như thế nào?</h2>
       <ol>
         <li>Tải file ZIP của mục tiêu đang chọn.</li>
         <li>Mở một cuộc chat mới trong ChatGPT.</li>
@@ -135,7 +139,7 @@ RESEARCH_MODES_PAGE = r"""<!doctype html>
     </section>
 
     <section id="importPanel" class="panel" aria-labelledby="importHeading">
-      <h2 id="importHeading">3. Đưa câu trả lời của ChatGPT quay lại ở đâu?</h2>
+      <h2 id="importHeading">4. Đưa câu trả lời của ChatGPT quay lại ở đâu?</h2>
       <div id="importScope" class="owner-note"><p>Đang tải mục tiêu nhập...</p></div>
       <div class="field">
         <label for="importFile">Chọn file kết quả</label>
@@ -237,6 +241,13 @@ async function api(path,options={}){
 function message(text,error=false){$("workspaceStatus").textContent=text;$("workspaceStatus").classList.toggle("error",error);}
 function modeChanged(){const channel=$("mode").value==="CHANNEL_CONTINUATION";$("channelFields").hidden=!channel;}
 function safeDate(value){return value?String(value):"Chưa xác định";}
+function ownerDate(value,withTime=false){
+  if(!value)return "Chưa xác định";
+  const date=new Date(value);
+  if(Number.isNaN(date.getTime()))return String(value);
+  const iso=date.toISOString();
+  return withTime?`${iso.slice(0,10)} ${iso.slice(11,16)} UTC`:iso.slice(0,10);
+}
 function dateRange(item){
   const range=item?.data_date_range||item?.date_range||item?.collection_period||{};
   return {start:range.start_date||range.start||null,end:range.end_date||range.end||null};
@@ -268,9 +279,34 @@ function workspaceHasNewerSource(workspace){
 }
 function missingCategoriesFor(workspace){
   const selected=new Set(workspace?.selected_dataset_ids||[]);
-  return ((state.source?.known_missing_data)||[])
+  const labels=((state.source?.known_missing_data)||[])
     .filter(item=>!item.dataset_id||selected.has(item.dataset_id)||selected.size===0)
-    .map(item=>item.category||item.status||"Chưa xác định");
+    .map(item=>ownerMissingCategory(item.category||item.status||"Chưa xác định"));
+  return [...new Set(labels)];
+}
+function ownerMissingCategory(value){
+  const key=String(value||"").toLowerCase();
+  const labels={
+    retention:"khả năng giữ chân người xem",
+    daily_metrics:"chỉ số hằng ngày",
+    subscriber_status:"trạng thái người đăng ký",
+    comments:"bình luận",
+    media:"media gốc",
+    captions:"caption/phụ đề từ media",
+    media_captions:"caption/phụ đề từ media",
+    transcripts:"bản chép lời",
+    private_analytics:"chỉ số phân tích riêng tư",
+    threshold_filtered_video_records:"video bị lọc bởi ngưỡng xem công khai",
+    reporting_channel_basic_a3:"gói reporting cơ bản",
+    search_queries:"truy vấn tìm kiếm",
+    google_trends:"Google Trends"
+  };
+  return labels[key]||String(value||"Chưa xác định").replaceAll("_"," ");
+}
+function workspacePreparedLabel(status){
+  if(status==="READY")return "Đã chuẩn bị để tải ZIP";
+  if(status==="SENT_EXTERNALLY")return "Đã đánh dấu gửi cho ChatGPT";
+  return human(status);
 }
 function readinessFor(workspace){
   const datasets=sourceDatasetsFor(workspace);
@@ -303,12 +339,13 @@ function dataInUseSummary(workspace){
   return `<section class="data-in-use" aria-label="Dữ liệu đang dùng">
     <div class="goal-top"><h3>DỮ LIỆU ĐANG DÙNG</h3>${badge(readiness.label,readiness.tone)}</div>
     <div class="summary-grid">
-      <div class="kv"><span class="label">Owned-channel observation end date</span><span class="value">${esc(safeDate(ownedEnd))}</span></div>
-      <div class="kv"><span class="label">Public-data snapshot date</span><span class="value">${esc(safeDate(publicSnapshot))}</span></div>
-      <div class="kv"><span class="label">Combined Export creation time</span><span class="value">${esc(safeDate(combinedCreated))}</span></div>
-      <div class="kv"><span class="label">Workspace creation time</span><span class="value">${esc(safeDate(workspace.created_at))}</span></div>
-      <div class="kv"><span class="label">Missing categories</span><span class="value">${esc(missing.length?missing.join(", "):"Không ghi nhận")}</span></div>
-      <div class="kv"><span class="label">Newer source revision available</span><span class="value">${workspaceHasNewerSource(workspace)?"yes":"no"}</span></div>
+      <div class="kv"><span class="label">Dữ liệu kênh sở hữu mới đến ngày nào</span><span class="value">${esc(ownerDate(ownedEnd))}</span></div>
+      <div class="kv"><span class="label">Snapshot dữ liệu công khai ngày nào</span><span class="value">${esc(ownerDate(publicSnapshot))}</span></div>
+      <div class="kv"><span class="label">Combined Export được tạo khi nào</span><span class="value">${esc(ownerDate(combinedCreated,true))}</span></div>
+      <div class="kv"><span class="label">Workspace được tạo khi nào</span><span class="value">${esc(ownerDate(workspace.created_at,true))}</span></div>
+      <div class="kv"><span class="label">Các nhóm dữ liệu còn thiếu</span><span class="value">${esc(missing.length?missing.join(", "):"Không ghi nhận")}</span></div>
+      <div class="kv"><span class="label">Trạng thái sẵn sàng</span><span class="value">${esc(readiness.label)}</span></div>
+      <div class="kv"><span class="label">Có dữ liệu nguồn mới hơn hay không</span><span class="value">${workspaceHasNewerSource(workspace)?"Có":"Không"}</span></div>
     </div>
   </section>`;
 }
@@ -359,7 +396,7 @@ function renderSourceSummary(){
   const missing=(source.known_missing_data||[]).length;
   $("sourceSummary").innerHTML=`
     <div class="summary-grid">
-      <div class="kv"><span class="label">Trạng thái</span><span class="value">Sẵn sàng</span></div>
+      <div class="kv"><span class="label">Trạng thái nguồn</span><span class="value">Đã chuẩn bị để tải ZIP</span></div>
       <div class="kv"><span class="label">Dữ liệu sở hữu</span><span class="value">${owned} bộ</span></div>
       <div class="kv"><span class="label">Dữ liệu công khai</span><span class="value">${pub} bộ</span></div>
       <div class="kv"><span class="label">Thiếu dữ liệu đã ghi nhận</span><span class="value">${missing}</span></div>
@@ -402,7 +439,7 @@ function renderGoalCards(){
         ${selected?badge("Đang chọn","good"):badge(readiness.label,readiness.tone)}
       </span>
       <span>${esc(purposeFor(item))}</span>
-      <span class="badges">${badge(readiness.label,readiness.tone)}${badge(item.workspace_status,"good")}${badge(item.owner_review_status)}<span class="badge">Phản hồi đã nhập: ${esc(item.external_analysis_import_count)}</span></span>
+      <span class="badges">${badge(readiness.label,readiness.tone)}${badge(workspacePreparedLabel(item.workspace_status),"good")}${badge(item.owner_review_status)}<span class="badge">Phản hồi đã nhập: ${esc(item.external_analysis_import_count)}</span></span>
     </button>`;
   }).join("");
 }
@@ -427,15 +464,15 @@ function renderSelectedSummary(){
     <div class="summary-grid">
       <div class="kv"><span class="label">Đang chọn</span><span class="value">${esc(workspace.title)}</span></div>
       <div class="kv"><span class="label">Mục tiêu</span><span class="value">${esc(MODE_LABELS[workspace.mode]||workspace.mode)}</span></div>
-      <div class="kv"><span class="label">Trạng thái</span><span class="value">${esc(human(workspace.workspace_status))}</span></div>
+      <div class="kv"><span class="label">Trạng thái workspace</span><span class="value">${esc(workspacePreparedLabel(workspace.workspace_status))}</span></div>
       <div class="kv"><span class="label">Phản hồi đã nhập</span><span class="value">${esc(workspace.external_analysis_import_count)}</span></div>
     </div>
-    <p>${esc(purposeFor(workspace))}</p>
-    ${dataInUseSummary(workspace)}
     <div class="actions">
       <a class="button" href="${esc(contentIntelligenceHref(workspace))}">Cập nhật dữ liệu cho mục tiêu này</a>
       <a class="button secondary" href="${esc(CONTENT_INTELLIGENCE_URL)}">Xem chi tiết dữ liệu đang dùng</a>
-    </div>`;
+    </div>
+    ${dataInUseSummary(workspace)}
+    <p class="muted">${esc(purposeFor(workspace))}</p>`;
   $("importScope").innerHTML=`
     <div class="summary-grid">
       <div class="kv"><span class="label">File sẽ nhập vào</span><span class="value">${esc(workspace.title)}</span></div>
@@ -512,7 +549,7 @@ function renderHistory(){
           <p>${esc(purposeFor(item))}</p>
           <p class="muted">Tạo lúc: ${esc(formatTime(item.created_at))}</p>
         </div>
-        <div class="badges">${badge(readiness.label,readiness.tone)}${badge(item.workspace_status,"good")}${badge(item.owner_review_status)}<span class="badge">Phản hồi: ${esc(item.external_analysis_import_count)}</span></div>
+        <div class="badges">${badge(readiness.label,readiness.tone)}${badge(workspacePreparedLabel(item.workspace_status),"good")}${badge(item.owner_review_status)}<span class="badge">Phản hồi: ${esc(item.external_analysis_import_count)}</span></div>
       </div>
       ${dataInUseSummary(item)}
       <div class="actions">

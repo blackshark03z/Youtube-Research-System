@@ -506,12 +506,20 @@ def test_ui_workspace_data_summary_uses_safe_read_only_fields() -> None:
     page = RESEARCH_MODES_PAGE
     for text in (
         "DỮ LIỆU ĐANG DÙNG",
-        "Owned-channel observation end date",
-        "Public-data snapshot date",
-        "Combined Export creation time",
-        "Workspace creation time",
-        "Missing categories",
-        "Newer source revision available",
+        "Dữ liệu kênh sở hữu mới đến ngày nào",
+        "Snapshot dữ liệu công khai ngày nào",
+        "Combined Export được tạo khi nào",
+        "Workspace được tạo khi nào",
+        "Các nhóm dữ liệu còn thiếu",
+        "Trạng thái sẵn sàng",
+        "Có dữ liệu nguồn mới hơn hay không",
+        "Đã chuẩn bị để tải ZIP",
+        "khả năng giữ chân người xem",
+        "bình luận",
+        "media gốc",
+        "caption/phụ đề từ media",
+        "Không",
+        "Có",
         "Chưa xác định",
         "Hiện hành",
         "Có dữ liệu nguồn mới hơn",
@@ -520,6 +528,16 @@ def test_ui_workspace_data_summary_uses_safe_read_only_fields() -> None:
         "Dữ liệu chưa đầy đủ",
     ):
         assert text in page
+    for text in (
+        "Owned-channel observation end date",
+        "Public-data snapshot date",
+        "Combined Export creation time",
+        "Workspace creation time",
+        "Missing categories",
+        "Newer source revision available",
+    ):
+        assert text not in page
+    assert page.index("id=\"dataHeading\"") < page.index("id=\"sendHeading\"")
     assert "workspaceHasNewerSource" in page
     assert "source_manifest_checksums" in page
     assert "credential" not in page.casefold()
