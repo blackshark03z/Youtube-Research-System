@@ -3,6 +3,7 @@ RESEARCH_MODES_PAGE = r"""<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
   <title>Research Modes</title>
   <style>
     :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background:#f4f6f9; color:#172033; }
@@ -47,7 +48,11 @@ RESEARCH_MODES_PAGE = r"""<!doctype html>
     .badge { border:1px solid #c8d2df; background:#eef2f7; padding:4px 8px; border-radius:999px; font-size:12px; font-weight:760; line-height:1.35; white-space:normal; overflow-wrap:break-word; word-break:normal; }
     .badge.good { background:#edf8f1; border-color:#b8dcc6; color:#205234; }
     .badge.warn { background:#fff7df; border-color:#e3c56e; color:#604200; }
+    .badge.bad { background:#fff0f0; border-color:#dda8a8; color:#7c2020; }
     .warning { border-left:4px solid #d59b00; padding-left:12px; color:#463600; display:grid; gap:4px; }
+    .refresh-notice { border-left:4px solid #0a67c7; padding:14px; background:#f5f9ff; display:grid; gap:8px; }
+    .data-in-use { border:1px solid #d8dee8; border-radius:8px; padding:12px; background:#f8fafc; display:grid; gap:10px; min-width:0; }
+    .download-explain { color:#4b5b6d; font-size:13px; display:grid; gap:2px; }
     .status { min-height:24px; color:#28533f; }
     .error { color:#a11616; }
     .field { display:grid; gap:6px; min-width:0; }
@@ -83,12 +88,18 @@ RESEARCH_MODES_PAGE = r"""<!doctype html>
     <a href="/">Research Briefs</a>
     <a href="/public-data">Public Data</a>
     <a href="/research-modes" aria-current="page"><strong>Research Modes</strong></a>
+    <a href="http://127.0.0.1:8769/content-intelligence">Content Intelligence (Studio)</a>
   </nav>
 </header>
 <main>
   <section class="hero" aria-labelledby="pageTitle">
     <h1 id="pageTitle">Research Modes</h1>
-    <p class="muted">Một luồng ngắn để chọn mục tiêu, gửi dữ liệu đã chuẩn bị sang ChatGPT thủ công, rồi nhập lại kết quả để owner xem xét.</p>
+    <div class="refresh-notice">
+      <p><strong>Research Modes dùng bộ dữ liệu đã được chuẩn bị để gửi sang ChatGPT.</strong></p>
+      <p>Trang này không thu hoặc cập nhật dữ liệu.</p>
+      <p>Để xem độ mới hoặc lập kế hoạch cập nhật, mở Content Intelligence.</p>
+      <div class="actions"><a class="button" href="http://127.0.0.1:8769/content-intelligence">Mở Content Intelligence</a></div>
+    </div>
   </section>
 
   <section class="panel" aria-labelledby="goalHeading">
@@ -110,6 +121,10 @@ RESEARCH_MODES_PAGE = r"""<!doctype html>
       <div class="actions">
         <a id="downloadLink" class="button" href="#" aria-disabled="true">Tải ZIP</a>
         <button id="sentButton" type="button" class="secondary">Đánh dấu đã gửi cho ChatGPT</button>
+      </div>
+      <div class="download-explain">
+        <span>Tải lại workspace hiện tại.</span>
+        <span>Không thu hoặc cập nhật dữ liệu.</span>
       </div>
       <p class="muted">Nút đánh dấu chỉ ghi lại trạng thái trong Research System, không gửi nội dung ra ngoài.</p>
       <div class="field">
@@ -192,6 +207,7 @@ RESEARCH_MODES_PAGE = r"""<!doctype html>
 <script>
 const $=id=>document.getElementById(id);
 const state={source:null,workspaces:[],selectedWorkspaceId:null};
+const CONTENT_INTELLIGENCE_URL="http://127.0.0.1:8769/content-intelligence";
 const STATUS_LABELS={
   READY:"Sẵn sàng",
   SENT_EXTERNALLY:"Đã gửi ra ngoài",
@@ -220,6 +236,82 @@ async function api(path,options={}){
 }
 function message(text,error=false){$("workspaceStatus").textContent=text;$("workspaceStatus").classList.toggle("error",error);}
 function modeChanged(){const channel=$("mode").value==="CHANNEL_CONTINUATION";$("channelFields").hidden=!channel;}
+function safeDate(value){return value?String(value):"Chưa xác định";}
+function dateRange(item){
+  const range=item?.data_date_range||item?.date_range||item?.collection_period||{};
+  return {start:range.start_date||range.start||null,end:range.end_date||range.end||null};
+}
+function sourceDatasetsFor(workspace){
+  const selected=new Set(workspace?.selected_dataset_ids||[]);
+  return ((state.source?.selected_datasets)||[]).filter(item=>selected.has(item.dataset_id));
+}
+function newestDate(values){
+  const dates=values.filter(Boolean).map(value=>new Date(value)).filter(date=>!Number.isNaN(date.getTime()));
+  if(!dates.length)return null;
+  return new Date(Math.max(...dates.map(date=>date.getTime()))).toISOString();
+}
+function ageDays(value){
+  if(!value)return null;
+  const date=new Date(value);
+  if(Number.isNaN(date.getTime()))return null;
+  return Math.max(0,Math.floor((Date.now()-date.getTime())/86400000));
+}
+function sourceRevisions(){
+  return Object.fromEntries(((state.source?.source_revisions)||[]).map(item=>[item.dataset_id,item.source_manifest_sha256]));
+}
+function workspaceHasNewerSource(workspace){
+  if(!workspace||!state.source)return false;
+  if(workspace.selected_combined_export_id!==state.source.export_id)return true;
+  const latest=sourceRevisions();
+  const checks=workspace.source_manifest_checksums||{};
+  return (workspace.selected_dataset_ids||[]).some(id=>latest[id]&&checks[id]&&latest[id]!==checks[id]);
+}
+function missingCategoriesFor(workspace){
+  const selected=new Set(workspace?.selected_dataset_ids||[]);
+  return ((state.source?.known_missing_data)||[])
+    .filter(item=>!item.dataset_id||selected.has(item.dataset_id)||selected.size===0)
+    .map(item=>item.category||item.status||"Chưa xác định");
+}
+function readinessFor(workspace){
+  const datasets=sourceDatasetsFor(workspace);
+  const missing=missingCategoriesFor(workspace);
+  const newestObservation=newestDate(datasets.map(item=>dateRange(item).end||item.collected_at));
+  const days=ageDays(newestObservation);
+  if(missing.length)return {label:"Dữ liệu chưa đầy đủ",tone:"warn"};
+  if(workspaceHasNewerSource(workspace))return {label:"Có dữ liệu nguồn mới hơn",tone:"warn"};
+  if(days!==null&&days>=30)return {label:"Dữ liệu cần làm mới",tone:"bad"};
+  if(days!==null&&days>=8)return {label:"Dữ liệu đang cũ dần",tone:"warn"};
+  return {label:"Hiện hành",tone:"good"};
+}
+function contentIntelligenceHref(workspace){
+  const params=new URLSearchParams();
+  if(workspace?.mode==="CHANNEL_CONTINUATION")params.set("workflow","CHANNEL_DIRECTION");
+  if(workspace?.mode==="MARKET_DISCOVERY")params.set("workflow","MARKET_NICHE_DISCOVERY");
+  if(workspace?.workspace_id)params.set("research_workspace",workspace.workspace_id);
+  return `${CONTENT_INTELLIGENCE_URL}${params.toString()?`?${params.toString()}`:""}`;
+}
+function dataInUseSummary(workspace){
+  if(!workspace)return "";
+  const datasets=sourceDatasetsFor(workspace);
+  const owned=datasets.filter(item=>item.domain==="OWNED_CHANNEL");
+  const pub=datasets.filter(item=>item.domain==="PUBLIC_RESEARCH");
+  const ownedEnd=newestDate(owned.map(item=>dateRange(item).end));
+  const publicSnapshot=newestDate(pub.map(item=>dateRange(item).end||item.collected_at));
+  const combinedCreated=state.source?.created_at||null;
+  const missing=missingCategoriesFor(workspace);
+  const readiness=readinessFor(workspace);
+  return `<section class="data-in-use" aria-label="Dữ liệu đang dùng">
+    <div class="goal-top"><h3>DỮ LIỆU ĐANG DÙNG</h3>${badge(readiness.label,readiness.tone)}</div>
+    <div class="summary-grid">
+      <div class="kv"><span class="label">Owned-channel observation end date</span><span class="value">${esc(safeDate(ownedEnd))}</span></div>
+      <div class="kv"><span class="label">Public-data snapshot date</span><span class="value">${esc(safeDate(publicSnapshot))}</span></div>
+      <div class="kv"><span class="label">Combined Export creation time</span><span class="value">${esc(safeDate(combinedCreated))}</span></div>
+      <div class="kv"><span class="label">Workspace creation time</span><span class="value">${esc(safeDate(workspace.created_at))}</span></div>
+      <div class="kv"><span class="label">Missing categories</span><span class="value">${esc(missing.length?missing.join(", "):"Không ghi nhận")}</span></div>
+      <div class="kv"><span class="label">Newer source revision available</span><span class="value">${workspaceHasNewerSource(workspace)?"yes":"no"}</span></div>
+    </div>
+  </section>`;
+}
 function purposeFor(workspace){
   if(!workspace)return "";
   const contexts=workspace.dataset_purpose_context?.contexts||{};
@@ -303,13 +395,14 @@ function renderGoalCards(){
   ];
   $("goalCards").innerHTML=ordered.map(item=>{
     const selected=item.workspace_id===state.selectedWorkspaceId;
+    const readiness=readinessFor(item);
     return `<button type="button" class="goal-card" data-select-workspace="${esc(item.workspace_id)}" aria-pressed="${selected?"true":"false"}">
       <span class="goal-top">
         <span class="goal-copy"><strong>${esc(item.title)}</strong><span class="muted">${esc(MODE_LABELS[item.mode]||item.mode)}</span></span>
-        ${selected?badge("Đang chọn","good"):badge(item.workspace_status,item.workspace_status==="READY"?"good":"warn")}
+        ${selected?badge("Đang chọn","good"):badge(readiness.label,readiness.tone)}
       </span>
       <span>${esc(purposeFor(item))}</span>
-      <span class="badges">${badge(item.workspace_status,"good")}${badge(item.owner_review_status)}<span class="badge">Phản hồi đã nhập: ${esc(item.external_analysis_import_count)}</span></span>
+      <span class="badges">${badge(readiness.label,readiness.tone)}${badge(item.workspace_status,"good")}${badge(item.owner_review_status)}<span class="badge">Phản hồi đã nhập: ${esc(item.external_analysis_import_count)}</span></span>
     </button>`;
   }).join("");
 }
@@ -337,7 +430,12 @@ function renderSelectedSummary(){
       <div class="kv"><span class="label">Trạng thái</span><span class="value">${esc(human(workspace.workspace_status))}</span></div>
       <div class="kv"><span class="label">Phản hồi đã nhập</span><span class="value">${esc(workspace.external_analysis_import_count)}</span></div>
     </div>
-    <p>${esc(purposeFor(workspace))}</p>`;
+    <p>${esc(purposeFor(workspace))}</p>
+    ${dataInUseSummary(workspace)}
+    <div class="actions">
+      <a class="button" href="${esc(contentIntelligenceHref(workspace))}">Cập nhật dữ liệu cho mục tiêu này</a>
+      <a class="button secondary" href="${esc(CONTENT_INTELLIGENCE_URL)}">Xem chi tiết dữ liệu đang dùng</a>
+    </div>`;
   $("importScope").innerHTML=`
     <div class="summary-grid">
       <div class="kv"><span class="label">File sẽ nhập vào</span><span class="value">${esc(workspace.title)}</span></div>
@@ -406,6 +504,7 @@ function renderHistory(){
   }
   $("workspaceHistory").innerHTML=state.workspaces.map(item=>{
     const selected=item.workspace_id===state.selectedWorkspaceId;
+    const readiness=readinessFor(item);
     return `<article class="history-item ${selected?"selected":""}">
       <div class="goal-top">
         <div class="goal-copy">
@@ -413,12 +512,19 @@ function renderHistory(){
           <p>${esc(purposeFor(item))}</p>
           <p class="muted">Tạo lúc: ${esc(formatTime(item.created_at))}</p>
         </div>
-        <div class="badges">${badge(item.workspace_status,"good")}${badge(item.owner_review_status)}<span class="badge">Phản hồi: ${esc(item.external_analysis_import_count)}</span></div>
+        <div class="badges">${badge(readiness.label,readiness.tone)}${badge(item.workspace_status,"good")}${badge(item.owner_review_status)}<span class="badge">Phản hồi: ${esc(item.external_analysis_import_count)}</span></div>
       </div>
+      ${dataInUseSummary(item)}
       <div class="actions">
         <a class="button" href="/api/v2/research-modes/workspaces/${encodeURIComponent(item.workspace_id)}/download">Tải ZIP</a>
+        <a class="button" href="${esc(contentIntelligenceHref(item))}">Cập nhật dữ liệu cho mục tiêu này</a>
+        <a class="button secondary" href="${esc(CONTENT_INTELLIGENCE_URL)}">Xem chi tiết dữ liệu đang dùng</a>
         <button class="secondary" type="button" data-sent="${esc(item.workspace_id)}">Đánh dấu đã gửi cho ChatGPT</button>
         <button class="secondary" type="button" data-select-import="${esc(item.workspace_id)}">Nhập phản hồi</button>
+      </div>
+      <div class="download-explain">
+        <span>Tải lại workspace hiện tại.</span>
+        <span>Không thu hoặc cập nhật dữ liệu.</span>
       </div>
       <details class="technical-details">
         <summary>Chi tiết kỹ thuật</summary>

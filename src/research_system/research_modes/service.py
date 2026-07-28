@@ -435,6 +435,7 @@ class ResearchModesManager:
             raise _error("SOURCE_PACK_INVALID", "The Studio combined export identity is not accepted.", 409)
         return {
             "export_id": self.accepted_export_id,
+            "created_at": manifest.get("created_at") or manifest.get("generated_at") or manifest.get("export_created_at"),
             "zip_sha256": zip_sha,
             "manifest_sha256": _sha256_bytes(manifest_bytes),
             "selected_datasets": manifest.get("selected_datasets", []),
@@ -450,8 +451,17 @@ class ResearchModesManager:
             "combined_exports": [{
                 "export_id": source["export_id"],
                 "status": "COMPLETE",
+                "created_at": source.get("created_at"),
                 "zip_sha256": source["zip_sha256"],
                 "selected_datasets": source["selected_datasets"],
+                "source_revisions": [
+                    {
+                        "dataset_id": item.get("dataset_id"),
+                        "source_manifest_sha256": item.get("source_manifest_sha256"),
+                    }
+                    for item in source["source_packs"]
+                    if item.get("dataset_id")
+                ],
                 "coverage": source["combined_coverage"],
                 "known_missing_data": source["known_missing_data"],
             }]

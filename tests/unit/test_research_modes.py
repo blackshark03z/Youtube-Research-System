@@ -32,13 +32,25 @@ def build_source_pack(path: Path) -> dict:
         "schema_version": "1.0.0",
         "combined_export_id": EXPORT_ID,
         "status": "COMPLETE",
+        "created_at": "2026-07-23T00:00:00Z",
         "selected_datasets": [
-            {"dataset_id": OWNED_ID, "domain": "OWNED_CHANNEL", "collected_at": "2026-07-20T00:00:00Z"},
-            {"dataset_id": REPORTING_ID, "domain": "OWNED_CHANNEL", "collected_at": "2026-07-21T00:00:00Z"},
+            {
+                "dataset_id": OWNED_ID,
+                "domain": "OWNED_CHANNEL",
+                "collected_at": "2026-07-20T00:00:00Z",
+                "data_date_range": {"start_date": "2026-06-22", "end_date": "2026-07-19"},
+            },
+            {
+                "dataset_id": REPORTING_ID,
+                "domain": "OWNED_CHANNEL",
+                "collected_at": "2026-07-21T00:00:00Z",
+                "data_date_range": {"start_date": "2026-07-06", "end_date": "2026-07-06"},
+            },
             {
                 "dataset_id": PUBLIC_ID,
                 "domain": "PUBLIC_RESEARCH",
                 "collected_at": "2026-07-22T00:00:00Z",
+                "data_date_range": {"start_date": "2026-03-21", "end_date": "2026-07-22"},
                 "purpose": {
                     "provenance_status": "PLAN_BACKED",
                     "why_this_dataset_exists": {
@@ -122,8 +134,11 @@ def import_payload(filename: str, body: bytes) -> dict:
 def test_source_registry_returns_only_safe_accepted_identity(manager: ResearchModesManager) -> None:
     source = manager.list_sources()["combined_exports"][0]
     assert source["export_id"] == EXPORT_ID
+    assert source["created_at"] == "2026-07-23T00:00:00Z"
     assert "path" not in source
     assert {item["dataset_id"] for item in source["selected_datasets"]} == {OWNED_ID, REPORTING_ID, PUBLIC_ID}
+    assert {item["dataset_id"] for item in source["source_revisions"]} == {OWNED_ID, REPORTING_ID, PUBLIC_ID}
+    assert "credential" not in json.dumps(source, ensure_ascii=False).casefold()
 
 
 @pytest.mark.parametrize("mode", ["CHANNEL_CONTINUATION", "MARKET_DISCOVERY"])
@@ -469,6 +484,47 @@ def test_ui_has_responsive_bounded_layout_and_all_owner_actions() -> None:
     assert "Tạo bộ dữ liệu khác — Nâng cao" in RESEARCH_MODES_PAGE
     assert "Tải bản gốc" in RESEARCH_MODES_PAGE
     assert "download-original" in RESEARCH_MODES_PAGE
+
+
+def test_ui_makes_content_intelligence_discoverable_without_refreshing_data() -> None:
+    page = RESEARCH_MODES_PAGE
+    for text in (
+        "Research Modes dùng bộ dữ liệu đã được chuẩn bị để gửi sang ChatGPT.",
+        "Trang này không thu hoặc cập nhật dữ liệu.",
+        "Mở Content Intelligence",
+        "Content Intelligence (Studio)",
+        "Cập nhật dữ liệu cho mục tiêu này",
+        "Xem chi tiết dữ liệu đang dùng",
+        "Tải lại workspace hiện tại.",
+        "Không thu hoặc cập nhật dữ liệu.",
+    ):
+        assert text in page
+    assert "http://127.0.0.1:8769/content-intelligence" in page
+
+
+def test_ui_workspace_data_summary_uses_safe_read_only_fields() -> None:
+    page = RESEARCH_MODES_PAGE
+    for text in (
+        "DỮ LIỆU ĐANG DÙNG",
+        "Owned-channel observation end date",
+        "Public-data snapshot date",
+        "Combined Export creation time",
+        "Workspace creation time",
+        "Missing categories",
+        "Newer source revision available",
+        "Chưa xác định",
+        "Hiện hành",
+        "Có dữ liệu nguồn mới hơn",
+        "Dữ liệu đang cũ dần",
+        "Dữ liệu cần làm mới",
+        "Dữ liệu chưa đầy đủ",
+    ):
+        assert text in page
+    assert "workspaceHasNewerSource" in page
+    assert "source_manifest_checksums" in page
+    assert "credential" not in page.casefold()
+    assert "token" not in page.casefold()
+    assert "D:\\" not in page
 
 
 def test_ui_hides_technical_state_behind_disclosures_and_uses_owner_labels() -> None:
