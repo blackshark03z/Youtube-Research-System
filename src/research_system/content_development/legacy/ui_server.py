@@ -1259,6 +1259,24 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                         return 200, {"sources": manager.list_sources()}
                     if method == "POST":
                         return 201, manager.register_source(payload)
+                if parts == ["api", "v2", "public-data", "research-plans"]:
+                    if method == "GET":
+                        return 200, {"plans": manager.list_research_plans()}
+                    if method == "POST":
+                        return 201, {"plan": manager.save_research_plan(payload or {})}
+                if method == "POST" and parts == ["api", "v2", "public-data", "research-plans", "candidate-search"]:
+                    return 201, manager.discover_research_plan_candidates(payload or {})
+                if len(parts) >= 5 and parts[:4] == ["api", "v2", "public-data", "research-plans"]:
+                    plan_id = urllib.parse.unquote(parts[4])
+                    if method == "GET" and len(parts) == 5:
+                        revision = None
+                        if "revision" in query:
+                            revision = int(query["revision"][0])
+                        return 200, {"plan": manager.get_research_plan(plan_id, revision)}
+                    if method == "POST" and len(parts) == 6 and parts[5] == "confirm":
+                        return 200, {"plan": manager.confirm_research_plan(plan_id, payload or {})}
+                    if method == "POST" and len(parts) == 6 and parts[5] == "collect":
+                        return 201, manager.collect_from_research_plan(plan_id)
                 if method == "GET" and parts == ["api", "v2", "public-data", "bulk"]:
                     return 200, {"batches": manager.list_bulk_batches()}
                 if method == "POST" and parts == ["api", "v2", "public-data", "bulk", "preview"]:
@@ -1289,6 +1307,13 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                     return 200, {"datasets": manager.list_datasets()}
                 if method == "GET" and len(parts) == 5 and parts[:4] == ["api", "v2", "public-data", "datasets"]:
                     return 200, manager.dataset_detail(urllib.parse.unquote(parts[4]))
+                if method == "POST" and len(parts) == 6 and parts[:4] == ["api", "v2", "public-data", "datasets"] and parts[5] == "purpose-annotation":
+                    return 201, {
+                        "annotation": manager.annotate_dataset_purpose(
+                            urllib.parse.unquote(parts[4]),
+                            payload or {},
+                        )
+                    }
                 if parts == ["api", "v2", "public-data", "exports"]:
                     if method == "GET":
                         return 200, {"exports": manager.list_exports()}

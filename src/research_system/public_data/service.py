@@ -21,6 +21,7 @@ from ..shared.parsing.common import duration_to_seconds
 from ..shared.retry.policy import RetryPolicy
 from ..shared.schemas.registry import SchemaRegistry
 from ..shared.storage.atomic import atomic_write_bytes, atomic_write_json, sha256_bytes, sha256_file
+from ..shared.validation.policies import validate_no_secret_fields
 from ..shared.validation.policies import validate_instance
 from .credential_store import CredentialStore, CredentialStoreError, WindowsCredentialStore
 from .contracts import CONTRACT_VERSION, SharedContractRegistry
@@ -806,6 +807,104 @@ class PublicDataManager:
         self._write_sources(sources)
         return {"source": record}
 
+    def _research_plans(self):
+        from .research_plans import PublicResearchPlanService
+
+        def source_lookup(source_id: str) -> dict[str, Any] | None:
+            values = self.list_sources()
+            if source_id == "":
+                return {"__all__": values}
+            return next((item for item in values if item.get("source_id") == source_id), None)
+
+        return PublicResearchPlanService(
+            self.root,
+            clock=self.clock,
+            source_lookup=source_lookup,
+            dataset_lookup=self.dataset_detail,
+            job_lookup=self.list_jobs,
+        )
+
+    def list_research_plans(self) -> list[dict[str, Any]]:
+        return self._research_plans().list_plans()
+
+    def get_research_plan(self, plan_id: str, revision: int | None = None) -> dict[str, Any]:
+        return self._research_plans().get_plan(plan_id, revision)
+
+    def save_research_plan(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return self._research_plans().create_or_update_draft(payload)
+
+    def confirm_research_plan(self, plan_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return self._research_plans().confirm_plan(plan_id, payload)
+
+    def discover_research_plan_candidates(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        client: Any | None = None,
+    ) -> dict[str, Any]:
+        return self._research_plans().discover_candidates(
+            payload,
+            client=client,
+            client_factory=self._client,
+            record_usage=self._record_connection_usage,
+        )
+
+    def collect_from_research_plan(
+        self,
+        plan_id: str,
+        *,
+        revision: int | None = None,
+        client: Any | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        plans = self._research_plans()
+        plan = plans.require_confirmed_plan(plan_id, revision)
+        scope = plan["collection_scope"]
+        source_id = str(scope["source_id"])
+        if source_id not in {item["source_id"] for item in plan["selected_sources"]}:
+            raise PublicDataError("PUBLIC_COLLECTION_PLAN_INVALID", "The confirmed plan does not include this collection source.", 409)
+        result = self.collect(
+            source_id,
+            request_budget=scope["request_budget"],
+            max_pages=scope["max_pages"],
+            max_results=scope["max_results"],
+            client=client,
+            cancel_check=cancel_check,
+            _plan_lineage={
+                "schema_name": "public_research_plan_lineage",
+                "schema_version": "1.0.0",
+                "plan_id": plan["plan_id"],
+                "revision": plan["revision"],
+                "title": plan["title"],
+                "objective_type": plan["objective_type"],
+                "objective_statement": plan["objective_statement"],
+                "research_questions": plan["research_questions"],
+                "source_selection_strategy": plan["source_selection_strategy"],
+                "selected_sources": plan["selected_sources"],
+                "requested_public_data_categories": plan["requested_public_data_categories"],
+                "explicitly_excluded_categories": plan["explicitly_excluded_categories"],
+                "collection_scope": plan["collection_scope"],
+                "threshold_rule": plan["threshold_rule"],
+                "intended_downstream_use": plan["intended_downstream_use"],
+                "confirmed_at": plan["confirmed_at"],
+                "no_analysis_declaration": plan["no_analysis_declaration"],
+            },
+        )
+        job = result["job"]
+        plans.mark_collecting(plan["plan_id"], plan["revision"], job["job_id"])
+        finalized = plans.finalize_collection(plan["plan_id"], plan["revision"], job, result.get("dataset"))
+        result["research_plan"] = finalized
+        dataset_id = result.get("job", {}).get("result_dataset_id")
+        if dataset_id:
+            result["dataset"] = self.dataset_detail(dataset_id)
+        return result
+
+    def dataset_purpose(self, dataset_id: str) -> dict[str, Any]:
+        return self._research_plans().dataset_purpose(dataset_id)
+
+    def annotate_dataset_purpose(self, dataset_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        return self._research_plans().annotate_dataset(dataset_id, payload)
+
     def list_jobs(self) -> list[dict[str, Any]]:
         return list(_json(self.jobs_path, []))
 
@@ -826,7 +925,14 @@ class PublicDataManager:
             raise PublicDataError("PUBLIC_DATASET_NOT_FOUND", "The public dataset was not found.", 404)
         path = self.root / "datasets" / dataset_id.replace(":", "_")
         coverage = _json(path / "coverage_report.json", {})
-        return {"manifest": record, "coverage": coverage, "files": sorted(item.name for item in path.iterdir() if item.is_file())}
+        plan_lineage = _json(path / "research_plan_lineage.json", None)
+        return {
+            "manifest": record,
+            "coverage": coverage,
+            "files": sorted(item.name for item in path.iterdir() if item.is_file()),
+            "research_plan_lineage": plan_lineage,
+            "purpose": self.dataset_purpose(dataset_id),
+        }
 
     def _validate_records(self, manifest: dict[str, Any], channel_rows: list[dict[str, Any]], video_rows: list[dict[str, Any]], created: str) -> None:
         registry = SchemaRegistry.from_repository()
@@ -836,7 +942,7 @@ class PublicDataManager:
             validate_instance(registry, "competitor_video_record", row)
         self.contracts.validate("dataset_manifest", manifest)
 
-    def _publish_dataset(self, *, source: dict[str, Any], job_id: str, collected_at: str, tables: dict[str, tuple[Sequence[str], Sequence[Mapping[str, Any]]]], channel_rows: list[dict[str, Any]], video_rows: list[dict[str, Any]], missing: list[str], coverage: dict[str, Any], parent_dataset_id: str | None, status: str, request_budget: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _publish_dataset(self, *, source: dict[str, Any], job_id: str, collected_at: str, tables: dict[str, tuple[Sequence[str], Sequence[Mapping[str, Any]]]], channel_rows: list[dict[str, Any]], video_rows: list[dict[str, Any]], missing: list[str], coverage: dict[str, Any], parent_dataset_id: str | None, status: str, request_budget: int, plan_lineage: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
         dataset_id = deterministic_id("public_dataset", source["source_id"], job_id)
         target = self.root / "datasets" / dataset_id.replace(":", "_")
         if target.exists():
@@ -865,6 +971,9 @@ class PublicDataManager:
         }
         counts = coverage.get("collected_counts", {})
         collected_categories = [name for name in requested if int(counts.get(category_keys.get(name, ""), 0) or 0) > 0]
+        if plan_lineage is not None:
+            validate_no_secret_fields(plan_lineage)
+            files["research_plan_lineage.json"] = json.dumps(plan_lineage, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8") + b"\n"
         manifest = self.contracts.validate("dataset_manifest", {
             "schema_name": "dataset_manifest", "schema_version": CONTRACT_VERSION, "dataset_id": dataset_id,
             "producing_system": "research-system", "dataset_type": "MARKET_RESEARCH_DATASET",
@@ -1155,6 +1264,7 @@ class PublicDataManager:
         client: Any | None = None,
         cancel_check: Callable[[], bool] | None = None,
         _resume_checkpoint: Mapping[str, Any] | None = None,
+        _plan_lineage: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         source = next((item for item in self.list_sources() if item.get("source_id") == source_id), None)
         if source is None:
@@ -1268,6 +1378,7 @@ class PublicDataManager:
                     source=source, job_id=job_id, collected_at=coverage["snapshot_at"], tables=tables,
                     channel_rows=channels, video_rows=videos, missing=missing, coverage=coverage,
                     parent_dataset_id=parent, status=status, request_budget=budget,
+                    plan_lineage=dict(_plan_lineage) if _plan_lineage else None,
                 )
             except Exception as exc:
                 failed_job, diagnostic_id = self._finalize_job_failure(
@@ -1296,6 +1407,11 @@ class PublicDataManager:
                     "event": "DATASET_PUBLISHED", "status": status, "at": iso(self.clock()), "dataset_id": manifest["dataset_id"],
                 }],
             })
+            if _plan_lineage:
+                job["research_plan_id"] = _plan_lineage.get("plan_id")
+                job["research_plan_revision"] = _plan_lineage.get("revision")
+                job["research_objective"] = _plan_lineage.get("objective_statement")
+                job["source_rationales"] = _plan_lineage.get("selected_sources", [])
             self._write_job(job)
             finalized = True
             return {"job": job, "dataset": self.dataset_detail(manifest["dataset_id"])}

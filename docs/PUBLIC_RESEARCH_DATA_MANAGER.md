@@ -8,11 +8,22 @@ owner-triggered public YouTube observations for Research System.
 ## Owner Flow
 
 1. Save a YouTube Data API key in the Research-owned Windows secure store.
-2. Register a public channel URL, handle, channel ID, or bounded market query.
-3. Review the source, request budget, page limit, and result limit.
-4. Start one public snapshot explicitly.
-5. Review its job, shared-contract dataset manifest, coverage, and missing data.
-6. Select one or more public datasets and download a Market Research Data Pack.
+2. Define the research purpose.
+3. Write the research questions.
+4. Choose where the results will be used.
+5. Add existing sources, owner-supplied sources, or find API candidates.
+6. Explain why each source is included and which question it supports.
+7. Review the public data categories, exclusions, threshold, budget, and scope.
+8. Confirm the Research Plan.
+9. Start one bounded collection from the confirmed plan.
+10. Review the dataset purpose, lineage, coverage, and missing data.
+11. Open the dataset in Research Modes or export it.
+
+A dataset is not the conclusion. It is a bounded body of public observations
+created for a recorded purpose. Research does not automatically choose a niche,
+score sources, generate recommendations, create a Research Brief, write a
+script, create jobs beyond the confirmed collection, or hand off to YouTube
+Auto.
 
 For an owner-supplied corpus, use **Bulk URL Import**:
 
@@ -33,17 +44,35 @@ For an owner-supplied corpus, use **Bulk URL Import**:
 
 The post-acceptance Public Data interface is organized by task:
 
+- Start research -> New Research
+- Review plans -> Research Plans
 - Add source -> Sources
-- Collect data -> Collect Data
+- Collect data -> Collect Data, starting from a confirmed Research Plan
 - Check progress -> Jobs
 - Download ZIP -> Datasets & Export
 - Use with external ChatGPT -> Research Modes
 - Manage API key -> Settings
 
-The default `/public-data` route is an overview. It shows readiness, source
-counts, collection activity, the latest published dataset, and a deterministic
-next action. API-key input fields, collection forms, raw job tables, technical
-IDs, and hashes are kept in their task sections or collapsed audit details.
+The default `/public-data` route is an overview. It shows readiness, recent
+Research Plans, source counts, collection activity, the latest published
+dataset purpose, and a deterministic next action. API-key input fields, raw
+collection forms, raw job tables, technical IDs, and hashes are kept in their
+task sections or collapsed audit details.
+
+New owner-triggered collection starts at
+`/public-data/research-plans/new`. The plan record uses
+`public_research_plan/1.0.0` and stores objective, questions, source strategy,
+source rationale, requested public data, excluded data, scope, request budget,
+threshold rule, intended downstream use, confirmation, lifecycle state, job
+lineage, dataset lineage, and a no-analysis declaration. Lifecycle states are
+`DRAFT`, `READY_FOR_REVIEW`, `CONFIRMED`, `COLLECTING`, `PARTIAL`,
+`COMPLETED`, `CANCELLED`, and `BLOCKED`.
+
+After confirmation, the revision is frozen. A collection job references the
+confirmed plan identity and revision, and new datasets include
+`research_plan_lineage.json`. Changing source, scope, threshold, or budget
+requires saving and confirming a new revision. Historical jobs remain readable
+without fabricated plans.
 
 The threshold is a neutral technical inclusion filter. It does not classify a
 video as viral, successful, high-performing, or an outlier. Missing public view
@@ -108,6 +137,18 @@ automatic score, recommendation, or external ChatGPT result. For bulk datasets
 the analysis guide records owner-seed lineage, direct-versus-catalog semantics,
 the confirmed absolute view threshold, and the rule that external ChatGPT
 outputs are not canonical source evidence.
+
+The existing accepted dataset `public_dataset:611d48bc7b06125b9a6e` is shown as
+created before the Research Plan requirement. Known facts are preserved:
+owner-authorized worker operation, exact source identities, latest-100 boundary,
+strict public `viewCount > 1000`, request budget 20, originating job, creation
+timestamp, and later use by Channel Continuation and Market Discovery
+workspaces. Its purpose at creation is truthfully recorded as not formally
+stored. Optional retrospective owner purpose annotations are stored separately
+and do not rewrite dataset bytes, job history, evidence, or checksums.
+
+Roadmap note: Milestones 0-6 remain complete. Purpose-driven Research
+collection is a post-acceptance Research improvement, not a new milestone.
 
 ## Milestone 3 Operational Acceptance
 

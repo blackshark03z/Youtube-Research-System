@@ -64,6 +64,7 @@ WORKSPACE_SCHEMA = {
         "selected_dataset_ids",
         "target_owned_channel",
         "selected_public_sources",
+        "dataset_purpose_context",
         "source_manifest_checksums",
         "workspace_status",
         "external_analysis_import_count",
@@ -97,6 +98,7 @@ WORKSPACE_SCHEMA = {
             ]
         },
         "selected_public_sources": {"type": "array", "items": {"type": "string"}, "uniqueItems": True},
+        "dataset_purpose_context": {"type": "object"},
         "source_manifest_checksums": {"type": "object", "additionalProperties": {"type": "string"}},
         "workspace_status": {"enum": ["READY", "SENT_EXTERNALLY", "RESPONSE_IMPORTED"]},
         "external_analysis_import_count": {"type": "integer", "minimum": 0},
@@ -253,6 +255,56 @@ def _normalized_list(value: Any, label: str, *, required: bool = False) -> list[
     if required and not result:
         raise _error("INVALID_REQUEST", f"{label} requires at least one selection.")
     return result
+
+
+def _dataset_purpose_context(source: dict[str, Any], selected_dataset_ids: list[str]) -> dict[str, Any]:
+    selected = [
+        item for item in source.get("selected_datasets", [])
+        if item.get("dataset_id") in selected_dataset_ids
+    ]
+    contexts: dict[str, Any] = {}
+    for item in selected:
+        dataset_id = str(item.get("dataset_id") or "")
+        purpose = item.get("purpose") if isinstance(item.get("purpose"), dict) else None
+        lineage = item.get("research_plan_lineage") if isinstance(item.get("research_plan_lineage"), dict) else None
+        if purpose:
+            contexts[dataset_id] = {
+                "provenance_status": str(purpose.get("provenance_status") or "RECORDED_IN_SOURCE_DATASET"),
+                "research_objective": str(
+                    purpose.get("why_this_dataset_exists", {}).get("research_objective")
+                    if isinstance(purpose.get("why_this_dataset_exists"), dict)
+                    else purpose.get("research_objective") or ""
+                ),
+                "research_questions": [
+                    str(value) for value in (
+                        purpose.get("why_this_dataset_exists", {}).get("research_questions", [])
+                        if isinstance(purpose.get("why_this_dataset_exists"), dict)
+                        else purpose.get("research_questions", [])
+                    )
+                ],
+                "intended_use": [str(value) for value in purpose.get("what_it_can_support", [])],
+            }
+        elif lineage:
+            contexts[dataset_id] = {
+                "provenance_status": "PLAN_BACKED",
+                "plan_id": str(lineage.get("plan_id") or ""),
+                "revision": lineage.get("revision"),
+                "research_objective": str(lineage.get("objective_statement") or ""),
+                "research_questions": [str(value) for value in lineage.get("research_questions", [])],
+                "intended_use": [str(value) for value in lineage.get("intended_downstream_use", [])],
+            }
+        elif dataset_id == "public_dataset:611d48bc7b06125b9a6e":
+            contexts[dataset_id] = {
+                "provenance_status": "CREATED_BEFORE_RESEARCH_PLAN_REQUIREMENT",
+                "purpose_at_creation": "NOT_FORMALLY_RECORDED",
+                "known_boundary": "owner authorized collection; exact source identities; latest-100 boundary; public viewCount > 1000; request budget 20",
+            }
+    return {
+        "schema_name": "research_modes_dataset_purpose_context",
+        "schema_version": "1.0.0",
+        "contexts": contexts,
+        "automatic_workspace_creation": False,
+    }
 
 
 def _guide(mode: str) -> str:
@@ -481,6 +533,7 @@ class ResearchModesManager:
             "selected_dataset_ids": selected_dataset_ids,
             "target_owned_channel": target,
             "selected_public_sources": selected_public_sources,
+            "dataset_purpose_context": _dataset_purpose_context(source, selected_dataset_ids),
             "source_manifest_checksums": {
                 "combined_export_zip_sha256": source["zip_sha256"],
                 "combined_export_manifest_sha256": source["manifest_sha256"],

@@ -35,7 +35,19 @@ def build_source_pack(path: Path) -> dict:
         "selected_datasets": [
             {"dataset_id": OWNED_ID, "domain": "OWNED_CHANNEL", "collected_at": "2026-07-20T00:00:00Z"},
             {"dataset_id": REPORTING_ID, "domain": "OWNED_CHANNEL", "collected_at": "2026-07-21T00:00:00Z"},
-            {"dataset_id": PUBLIC_ID, "domain": "PUBLIC_RESEARCH", "collected_at": "2026-07-22T00:00:00Z"},
+            {
+                "dataset_id": PUBLIC_ID,
+                "domain": "PUBLIC_RESEARCH",
+                "collected_at": "2026-07-22T00:00:00Z",
+                "purpose": {
+                    "provenance_status": "PLAN_BACKED",
+                    "why_this_dataset_exists": {
+                        "research_objective": "Tim huong video tiep theo cho Mist of Ages.",
+                        "research_questions": ["Chu de nao xuat hien lap lai?"],
+                    },
+                    "what_it_can_support": ["CHANNEL_CONTINUATION_WORKSPACE"],
+                },
+            },
         ],
         "source_packs": [
             {"dataset_id": OWNED_ID, "source_manifest_sha256": "a" * 64},
@@ -119,6 +131,8 @@ def test_each_mode_creates_one_ready_workspace_and_pack(manager: ResearchModesMa
     workspace = create(manager, mode)
     assert workspace["mode"] == mode
     assert workspace["workspace_status"] == "READY"
+    assert workspace["dataset_purpose_context"]["contexts"][PUBLIC_ID]["provenance_status"] == "PLAN_BACKED"
+    assert workspace["dataset_purpose_context"]["contexts"][PUBLIC_ID]["research_objective"] == "Tim huong video tiep theo cho Mist of Ages."
     assert workspace["no_analysis_declaration"] == {
         "analysis_performed": False,
         "embedded_ai": False,
@@ -128,6 +142,12 @@ def test_each_mode_creates_one_ready_workspace_and_pack(manager: ResearchModesMa
     }
     pack = manager.download_pack(workspace["workspace_id"])["__binary__"]
     assert hashlib.sha256(pack).hexdigest() == workspace["pack_sha256"]
+
+
+def test_research_modes_ui_reads_recorded_dataset_purpose_context() -> None:
+    assert "dataset_purpose_context" in RESEARCH_MODES_PAGE
+    assert "Mục đích dataset đã ghi" in RESEARCH_MODES_PAGE
+    assert "Purpose was not formally recorded at collection time" in RESEARCH_MODES_PAGE
 
 
 def test_workspace_requires_explicit_mode(manager: ResearchModesManager) -> None:

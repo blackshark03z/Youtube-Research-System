@@ -222,6 +222,18 @@ function message(text,error=false){$("workspaceStatus").textContent=text;$("work
 function modeChanged(){const channel=$("mode").value==="CHANNEL_CONTINUATION";$("channelFields").hidden=!channel;}
 function purposeFor(workspace){
   if(!workspace)return "";
+  const contexts=workspace.dataset_purpose_context?.contexts||{};
+  const datasetIds=workspace.selected_dataset_ids||[];
+  const recorded=datasetIds.map(id=>contexts[id]).find(Boolean);
+  if(recorded){
+    if(recorded.provenance_status==="PLAN_BACKED"){
+      const questions=(recorded.research_questions||[]).join(" · ");
+      return `Mục đích dataset đã ghi: ${recorded.research_objective||"chưa có mục tiêu đọc được"}${questions?` Câu hỏi: ${questions}`:""}`;
+    }
+    if(recorded.provenance_status==="CREATED_BEFORE_RESEARCH_PLAN_REQUIREMENT"){
+      return "Purpose was not formally recorded at collection time. Dataset này được tạo trước yêu cầu Research Plan.";
+    }
+  }
   if(workspace.mode==="CHANNEL_CONTINUATION"){
     const channel=workspace.target_owned_channel?.label||"kênh sở hữu";
     return `Tiếp tục nghiên cứu cho ${channel}, giữ riêng dữ liệu kênh sở hữu và quan sát công khai.`;
