@@ -180,6 +180,28 @@ def test_duplicate_canonical_source_is_rejected(tmp_path: Path) -> None:
         channel_source(service)
 
 
+def test_historical_non_ascii_source_label_is_corrected_only_in_owner_view(tmp_path: Path) -> None:
+    service = manager(tmp_path)
+    persisted = [{
+        "source_id": "public_source:legacy",
+        "source_mode": "CHANNEL",
+        "label": "?????",
+        "canonical_channel_id": "UCXwOVioPSL6T3mBvcGFuOYg",
+        "canonical_query": None,
+        "shared_channel_reference": {"display_name": "?????"},
+        "active": True,
+    }]
+    service.root.mkdir(parents=True, exist_ok=True)
+    service.sources_path.write_text(json.dumps(persisted, ensure_ascii=False), encoding="utf-8")
+    before = service.sources_path.read_bytes()
+
+    visible = service.list_sources()
+
+    assert visible[0]["label"] == "경제초고수"
+    assert visible[0]["shared_channel_reference"]["display_name"] == "경제초고수"
+    assert service.sources_path.read_bytes() == before
+
+
 def test_market_query_registration_is_normalized_and_does_not_collect(tmp_path: Path) -> None:
     service = manager(tmp_path)
     source = query_source(service)

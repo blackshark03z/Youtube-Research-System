@@ -73,6 +73,7 @@ def build_source_pack(path: Path, *, export_id: str = EXPORT_ID) -> dict:
         "manifest.json": canonical_bytes(manifest),
         "learning/owned/channels.csv": b"channel_id,title\nUCYVuamt3HabLFAicDxcsMdg,Mist of Ages\n",
         "research/public/channels.csv": "title\nKokishin\nDeep Epoch\nVenn Stories\n경제초고수\n".encode(),
+        "index/channel_identity_map.csv": "source_label,canonical_channel_id,domain\nKokishin,UCVzGbRfZAzHE0iKBuTLni0g,PUBLIC_RESEARCH\nDeep Epoch,UCS6wNhS_qnzD5I7VWvjCxCQ,PUBLIC_RESEARCH\nVenn Stories,UCivBeuVuM6G6HgJDdZpt9UQ,PUBLIC_RESEARCH\n경제초고수,UCXwOVioPSL6T3mBvcGFuOYg,PUBLIC_RESEARCH\n".encode(),
         "research/public/videos.csv": b"video_id,title\nabc12345678,Example\n",
     }
     checksums = "\n".join(
@@ -172,6 +173,28 @@ def test_dynamic_studio_export_can_create_new_workspace_revision(tmp_path: Path)
     assert workspace["source_manifest_checksums"]["combined_export_zip_sha256"] == hashlib.sha256(
         dynamic_path.read_bytes()
     ).hexdigest()
+
+
+def test_corrupt_non_ascii_source_label_is_recovered_from_accepted_export(manager: ResearchModesManager) -> None:
+    request = payload("CHANNEL_CONTINUATION")
+    request["selected_public_sources"] = ["?????", "Deep Epoch", "Kokishin", "Venn Stories"]
+    request["correction_reason"] = "NON_ASCII_SOURCE_LABEL_ENCODING_FIX"
+    request["refresh_lineage"] = {"refresh_plan_id": "content_refresh_plan:test"}
+
+    workspace, created = manager.create_workspace(request)
+    assert created is True
+
+    assert workspace["selected_public_sources"] == ["Deep Epoch", "Kokishin", "Venn Stories", "경제초고수"]
+    assert workspace["refresh_lineage"]["correction_reason"] == "NON_ASCII_SOURCE_LABEL_ENCODING_FIX"
+    assert workspace["refresh_lineage"]["source_label_corrections"] == [{
+        "canonical_channel_id": "UCXwOVioPSL6T3mBvcGFuOYg",
+        "original_label_state": "QUESTION_MARK_SUBSTITUTION",
+        "corrected_label": "경제초고수",
+        "reason": "NON_ASCII_SOURCE_LABEL_ENCODING_FIX",
+    }]
+    path = manager._workspace_dir(workspace["workspace_id"]) / "workspace.json"
+    assert "경제초고수".encode("utf-8") in path.read_bytes()
+    assert b"?????" not in path.read_bytes()
 
 
 @pytest.mark.parametrize("mode", ["CHANNEL_CONTINUATION", "MARKET_DISCOVERY"])

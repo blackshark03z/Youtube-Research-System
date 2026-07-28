@@ -37,6 +37,9 @@ PUBLIC_SOURCE_MODES = {"CHANNEL", "MARKET_QUERY"}
 CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 HANDLE_RE = re.compile(r"^[A-Za-z0-9._-]{1,30}$")
 PUBLIC_API = "YOUTUBE_DATA_API"
+NON_ASCII_SOURCE_DISPLAY_CORRECTIONS = {
+    "UCXwOVioPSL6T3mBvcGFuOYg": "경제초고수",
+}
 
 
 class PublicDataError(RuntimeError):
@@ -734,7 +737,25 @@ class PublicDataManager:
         atomic_write_json(self.root / "connection_usage.json", current)
 
     def list_sources(self) -> list[dict[str, Any]]:
-        return list(_json(self.sources_path, []))
+        # Keep the historical persisted record immutable while correcting the
+        # owner-facing label from its canonical channel identity.
+        sources = list(_json(self.sources_path, []))
+        visible: list[dict[str, Any]] = []
+        for source in sources:
+            item = dict(source)
+            corrected = NON_ASCII_SOURCE_DISPLAY_CORRECTIONS.get(
+                str(item.get("canonical_channel_id") or "")
+            )
+            if corrected:
+                item["label"] = corrected
+                shared = item.get("shared_channel_reference")
+                if isinstance(shared, dict):
+                    item["shared_channel_reference"] = {
+                        **shared,
+                        "display_name": corrected,
+                    }
+            visible.append(item)
+        return visible
 
     def _write_sources(self, values: list[dict[str, Any]]) -> None:
         self._ensure()

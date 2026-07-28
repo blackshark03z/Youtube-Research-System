@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import base64
+import csv
 import hashlib
+import io
 import json
 import mimetypes
 import os
@@ -41,6 +43,12 @@ DEFAULT_STUDIO_EXPORT_RUNTIME_ROOT = Path(
     r"D:\Youtube\_runtime\studio-control\combined_chatgpt_export\exports"
 )
 DEFAULT_OUTPUT_ROOT = Path(r"D:\Youtube\_outputs\research\milestone-5-dual-mode")
+NON_ASCII_SOURCE_LABEL_CORRECTIONS = {
+    "UCXwOVioPSL6T3mBvcGFuOYg": {
+        "display_label": "경제초고수",
+        "corrupt_aliases": {"?????", "ê²½ì œì´ˆê³ ìˆ˜", "\ufffd"},
+    },
+}
 ALLOWED_SECTIONS = (
     "observations",
     "hypotheses",
@@ -471,6 +479,59 @@ class ResearchModesManager:
             "_source_pack_path": source_pack_path,
         }
 
+    @staticmethod
+    def _source_identity_labels(source: dict[str, Any]) -> dict[str, str]:
+        labels: dict[str, str] = {}
+        try:
+            with zipfile.ZipFile(source["_source_pack_path"]) as archive:
+                for name in ("index/channel_identity_map.csv", "index/source_index.csv"):
+                    if name not in archive.namelist():
+                        continue
+                    rows = csv.DictReader(io.StringIO(archive.read(name).decode("utf-8")))
+                    for row in rows:
+                        channel_id = str(row.get("canonical_channel_id") or "")
+                        label = str(row.get("source_label") or "")
+                        if channel_id and label and channel_id not in labels:
+                            labels[channel_id] = label
+                    if labels:
+                        break
+        except (UnicodeDecodeError, zipfile.BadZipFile, KeyError):
+            return {}
+        return labels
+
+    @classmethod
+    def _correct_public_source_labels(
+        cls, selected: list[str], source: dict[str, Any]
+    ) -> tuple[list[str], list[dict[str, str]]]:
+        identity_labels = cls._source_identity_labels(source)
+        if not identity_labels:
+            return selected, []
+        selected_set = set(selected)
+        corrections: list[dict[str, str]] = []
+        corrected = list(selected)
+        for channel_id, correction in NON_ASCII_SOURCE_LABEL_CORRECTIONS.items():
+            canonical_label = identity_labels.get(channel_id)
+            if canonical_label != correction["display_label"]:
+                continue
+            aliases = correction["corrupt_aliases"]
+            for index, value in enumerate(corrected):
+                if value not in aliases or canonical_label in selected_set:
+                    continue
+                corrected[index] = canonical_label
+                corrections.append({
+                    "canonical_channel_id": channel_id,
+                    "original_label_state": (
+                        "QUESTION_MARK_SUBSTITUTION"
+                        if "?" in value
+                        else "REPLACEMENT_CHARACTER_OR_MOJIBAKE"
+                    ),
+                    "corrected_label": canonical_label,
+                    "reason": "NON_ASCII_SOURCE_LABEL_ENCODING_FIX",
+                })
+                selected_set.discard(value)
+                selected_set.add(canonical_label)
+        return sorted(set(corrected)), corrections
+
     def list_sources(self) -> dict[str, Any]:
         export_ids = [self.accepted_export_id]
         if self.studio_export_runtime_root.is_dir():
@@ -548,9 +609,19 @@ class ResearchModesManager:
             target = None
         selected_export_id = str(payload.get("selected_combined_export_id") or self.accepted_export_id)
         source = self._validate_source_pack(selected_export_id)
+        selected_public_sources, source_label_corrections = self._correct_public_source_labels(
+            selected_public_sources, source
+        )
         refresh_lineage = payload.get("refresh_lineage") or {}
         if not isinstance(refresh_lineage, dict):
             raise _error("INVALID_REQUEST", "Refresh lineage must be an object.")
+        if source_label_corrections or payload.get("correction_reason"):
+            refresh_lineage = dict(refresh_lineage)
+            refresh_lineage["correction_reason"] = str(
+                payload.get("correction_reason") or "NON_ASCII_SOURCE_LABEL_ENCODING_FIX"
+            )
+            if source_label_corrections:
+                refresh_lineage["source_label_corrections"] = source_label_corrections
         available = {item.get("dataset_id") for item in source["selected_datasets"]}
         if not set(selected_dataset_ids).issubset(available):
             raise _error("INVALID_REQUEST", "A selected dataset is not present in the accepted export.")
