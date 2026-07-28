@@ -29,6 +29,22 @@ For an owner-supplied corpus, use **Bulk URL Import**:
    the full corpus; equality does not pass.
 6. Type `CONFIRM_BULK_PUBLIC_COLLECTION` to start one durable mixed-seed job.
 
+## Owner Interface Map
+
+The post-acceptance Public Data interface is organized by task:
+
+- Add source -> Sources
+- Collect data -> Collect Data
+- Check progress -> Jobs
+- Download ZIP -> Datasets & Export
+- Use with external ChatGPT -> Research Modes
+- Manage API key -> Settings
+
+The default `/public-data` route is an overview. It shows readiness, source
+counts, collection activity, the latest published dataset, and a deterministic
+next action. API-key input fields, collection forms, raw job tables, technical
+IDs, and hashes are kept in their task sections or collapsed audit details.
+
 The threshold is a neutral technical inclusion filter. It does not classify a
 video as viral, successful, high-performing, or an outlier. Missing public view
 counts remain unavailable, not zero. Direct-video seeds never expand into the

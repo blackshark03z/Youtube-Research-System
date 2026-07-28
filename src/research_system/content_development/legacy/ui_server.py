@@ -8031,7 +8031,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            if parsed.path == "/public-data":
+            if parsed.path == "/public-data" or parsed.path.startswith("/public-data/"):
                 body = PUBLIC_DATA_PAGE.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")

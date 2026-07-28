@@ -633,12 +633,12 @@ def test_bulk_routes_and_ui_keep_preview_resolution_collection_separate(tmp_path
     )[0] == 200
     for marker in (
         "Bulk URL Import",
-        "Create local preview",
-        "Resolve official identities",
-        "Confirm and collect",
+        "Check URL list",
+        "Resolve public identities",
+        "Start bulk public collection",
         "minimum public views",
         CONFIRMATION_PHRASE,
-        "not an automatic viral or outlier classification",
+        "not a viral classification",
     ):
         assert marker in PUBLIC_DATA_PAGE
 
@@ -712,7 +712,7 @@ def test_bulk_ui_uses_canonical_title_handle_safe_escaping_and_fallback() -> Non
         "batch.resolved_channels?.[row.canonical_channel_id]",
         "resolved?.snippet?.title || row.owner_readable_title || \"Title unavailable\"",
         "resolved?.snippet?.customUrl || \"Handle unavailable\"",
-        "<th>Canonical title</th>",
+        "<th>Owner-readable title</th>",
         "<th>Canonical ID</th>",
         "<th>Official handle</th>",
         "<th>Duplicate group</th>",
@@ -728,14 +728,12 @@ def test_bulk_ui_uses_canonical_title_handle_safe_escaping_and_fallback() -> Non
 def test_bulk_job_ui_renders_canonical_per_channel_results_and_historical_fallback() -> None:
     for marker in (
         "Array.isArray(job.per_channel_results)",
-        "Canonical per-channel collection results",
         "Candidates:",
-        "Qualified:",
-        "Filtered below threshold:",
-        "View count unavailable:",
-        "Deleted/private/unavailable:",
-        "Channel phase:",
-        "Per-channel counters: Unavailable",
+        "Qualifying:",
+        "Filtered:",
+        "Unavailable:",
+        "Completion state:",
+        "Unavailable for this historical job",
         "job.result_dataset_id",
         "job-channel-grid",
     ):

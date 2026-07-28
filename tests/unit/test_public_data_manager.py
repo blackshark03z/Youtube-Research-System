@@ -526,17 +526,32 @@ def test_private_competitor_metrics_are_not_collected_or_exported(tmp_path: Path
 
 
 def test_ui_contains_secure_connection_registry_jobs_coverage_and_export() -> None:
-    for marker in ('type="password"', "Research Sources", "New Collection", "Collection Jobs", "View coverage", "Export selected", "data-cancel-job", "data-resume-job", "Historical counters unavailable", "Diagnostic:", "Checkpoint"):
+    for marker in (
+        'type="password"',
+        "Sources",
+        "Collect Data",
+        "Collection Jobs",
+        "View dataset details",
+        "Download research pack",
+        "data-cancel-job",
+        "data-resume-job",
+        "Unavailable for this historical job",
+        "diagnostic=",
+        "checkpoint=",
+    ):
         assert marker in PUBLIC_DATA_PAGE
     assert "apiKey" in PUBLIC_DATA_PAGE and "input.value=\"\"" in PUBLIC_DATA_PAGE
+    assert "Overview" in PUBLIC_DATA_PAGE and "Settings" in PUBLIC_DATA_PAGE
     assert "api_key" not in ui_server.HTML_PAGE
 
 
 def test_ui_layout_is_bounded_for_desktop_and_mobile() -> None:
     assert "width:min(1500px, 100%)" in PUBLIC_DATA_PAGE
-    assert "minmax(min(100%, 310px), 1fr)" in PUBLIC_DATA_PAGE
+    assert "grid-template-columns:minmax(0, 230px) minmax(0, 1fr)" in PUBLIC_DATA_PAGE
+    assert "minmax(min(100%, 320px), 1fr)" in PUBLIC_DATA_PAGE
     assert "overflow-x:hidden" in PUBLIC_DATA_PAGE
-    assert "@media (max-width:760px)" in PUBLIC_DATA_PAGE
+    assert "@media (max-width:900px)" in PUBLIC_DATA_PAGE
+    assert "@media (max-width:640px)" in PUBLIC_DATA_PAGE
     assert ".row > button { width:100%; }" in PUBLIC_DATA_PAGE
 
 
@@ -547,6 +562,8 @@ def test_v2_public_data_routes_preserve_existing_dispatch(tmp_path: Path) -> Non
     assert ui_server.dispatch_v2_request("POST", "/api/v2/public-data/sources", {"source_mode":"MARKET_QUERY","label":"Query","query":"history","region_code":"US","relevance_language":"en","result_target":2}, context=context)[0] == 201
     assert ui_server.dispatch_v2_request("GET", "/api/v2/public-data/sources", context=context)[1]["sources"]
     assert "Research Briefs" in ui_server.HTML_PAGE and "Content Workflow" in ui_server.HTML_PAGE
+    source = Path(ui_server.__file__).read_text(encoding="utf-8")
+    assert 'parsed.path == "/public-data" or parsed.path.startswith("/public-data/")' in source
 
 
 def test_operations_stay_inside_public_runtime_and_do_not_create_workflow_artifacts(tmp_path: Path) -> None:
