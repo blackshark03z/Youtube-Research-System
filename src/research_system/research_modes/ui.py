@@ -599,7 +599,7 @@ async function loadSources(){
   const data=await api("sources");
   state.sources=data.combined_exports||[];
   syncSourceToSelection();
-  renderSourceSummary();
+  render();
 }
 async function loadWorkspaces(){
   const list=await api("workspaces");
