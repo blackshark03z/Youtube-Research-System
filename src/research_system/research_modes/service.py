@@ -746,6 +746,187 @@ class ResearchModesManager:
         os.replace(temp_summary, output / "WORKSPACE_SUMMARY.txt")
         return self.get_workspace(workspace_id), True
 
+    def create_market_discovery_workspace(
+        self, payload: dict[str, Any]
+    ) -> tuple[dict[str, Any], bool]:
+        """Create an immutable Research Modes revision from a Research-owned market pack."""
+        if payload.get("confirmation") != WORKSPACE_CONFIRMATION:
+            raise _error(
+                "CONFIRMATION_REQUIRED",
+                f"Type {WORKSPACE_CONFIRMATION} to generate the workspace.",
+            )
+        title = _require_text(payload.get("title"), "Workspace title", 160)
+        pack_id = _require_text(
+            payload.get("market_discovery_pack_id"),
+            "Market Discovery Pack",
+            160,
+        )
+        if not re.fullmatch(r"market_discovery_pack:[a-f0-9]{20}", pack_id):
+            raise _error("INVALID_REQUEST", "Market Discovery Pack identity is invalid.")
+        pack_path = Path(payload.get("market_discovery_pack_path") or "").resolve()
+        expected_pack_root = (self.root / "public_research_data" / "market_discovery_packs").resolve()
+        try:
+            pack_path.relative_to(expected_pack_root)
+        except ValueError as exc:
+            raise _error("SOURCE_PACK_INVALID", "Market Discovery Pack path is outside Research runtime.") from exc
+        if not pack_path.is_file():
+            raise _error("SOURCE_PACK_NOT_FOUND", "Market Discovery Pack was not found.", 409)
+        pack_sha256 = _sha256_file(pack_path)
+        if pack_sha256 != str(payload.get("market_discovery_pack_sha256") or ""):
+            raise _error("SOURCE_PACK_INVALID", "Market Discovery Pack checksum does not match.", 409)
+        try:
+            with zipfile.ZipFile(pack_path) as archive:
+                names = archive.namelist()
+                for name in names:
+                    _validate_member_name(name)
+                if "manifest.json" not in names or "checksums.sha256" not in names:
+                    raise _error("SOURCE_PACK_INVALID", "Market Discovery Pack is incomplete.", 409)
+                pack_manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+                checksums = _parse_checksums(
+                    archive.read("checksums.sha256").decode("utf-8")
+                )
+                for name, digest in checksums.items():
+                    if name not in names or _sha256_bytes(archive.read(name)) != digest:
+                        raise _error("SOURCE_PACK_INVALID", "Market Discovery Pack checksum validation failed.", 409)
+        except (zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise _error("SOURCE_PACK_INVALID", "Market Discovery Pack is malformed.", 409) from exc
+        if (
+            pack_manifest.get("schema_name") != "market_discovery_pack"
+            or pack_manifest.get("schema_version") != "1.0.0"
+            or pack_manifest.get("market_discovery_pack_id") != pack_id
+            or pack_manifest.get("status") != "COMPLETE"
+        ):
+            raise _error("SOURCE_PACK_INVALID", "Market Discovery Pack identity is not accepted.", 409)
+        selected_dataset_ids = _normalized_list(
+            payload.get("selected_dataset_ids"),
+            "Selected datasets",
+            required=True,
+        )
+        if set(selected_dataset_ids) != set(pack_manifest.get("selected_dataset_ids") or []):
+            raise _error("INVALID_REQUEST", "Workspace datasets must match the Market Discovery Pack.")
+        selected_public_sources = _normalized_list(
+            payload.get("selected_public_sources") or [],
+            "Selected public sources",
+        )
+        market_context = payload.get("market_context")
+        if not isinstance(market_context, dict):
+            raise _error("INVALID_REQUEST", "Market discovery context is required.")
+        identity = {
+            "mode": "MARKET_DISCOVERY",
+            "title": title,
+            "market_discovery_pack_id": pack_id,
+            "selected_dataset_ids": selected_dataset_ids,
+            "selected_public_sources": selected_public_sources,
+            "market_context": market_context,
+        }
+        workspace_id = "research_workspace:" + _sha256_bytes(_canonical_bytes(identity))[:20]
+        workspace_dir = self._workspace_dir(workspace_id)
+        if (workspace_dir / "workspace.json").is_file():
+            return self.get_workspace(workspace_id), False
+        created_at = _now()
+        manifest = {
+            "schema_name": SCHEMA_NAME,
+            "schema_version": SCHEMA_VERSION,
+            "workspace_id": workspace_id,
+            "mode": "MARKET_DISCOVERY",
+            "title": title,
+            "created_at": created_at,
+            "updated_at": created_at,
+            "selected_combined_export_id": pack_id,
+            "selected_dataset_ids": selected_dataset_ids,
+            "target_owned_channel": None,
+            "selected_public_sources": selected_public_sources,
+            "dataset_purpose_context": {
+                "schema_name": "research_modes_dataset_purpose_context",
+                "schema_version": "1.0.0",
+                "contexts": {
+                    dataset_id: {
+                        "provenance_status": "MARKET_DISCOVERY_PLAN_BACKED",
+                        "research_objective": str(market_context.get("objective") or ""),
+                        "research_questions": list(market_context.get("research_questions") or []),
+                        "intended_use": ["MARKET_DISCOVERY_WORKSPACE"],
+                    }
+                    for dataset_id in selected_dataset_ids
+                },
+                "automatic_workspace_creation": False,
+            },
+            "source_manifest_checksums": {
+                "market_discovery_pack_sha256": pack_sha256,
+                **{
+                    str(item.get("dataset_id")): str(item.get("source_manifest_sha256") or "")
+                    for item in pack_manifest.get("source_packs") or []
+                    if item.get("dataset_id") in selected_dataset_ids
+                },
+            },
+            "refresh_lineage": {
+                "workflow_type": "MARKET_DISCOVERY",
+                "market_discovery_pack_id": pack_id,
+                **market_context,
+            },
+            "workspace_status": "READY",
+            "external_analysis_import_count": 0,
+            "owner_review_status": "NOT_STARTED",
+            "no_analysis_declaration": {
+                "analysis_performed": False,
+                "embedded_ai": False,
+                "external_model_called": False,
+                "recommendations_generated": False,
+                "automatic_approval": False,
+            },
+            "pack_sha256": "0" * 64,
+        }
+        Draft202012Validator(WORKSPACE_SCHEMA).validate(manifest)
+        with zipfile.ZipFile(pack_path) as source_archive:
+            files = {
+                f"input/{name}": source_archive.read(name)
+                for name in source_archive.namelist()
+            }
+        files.update(_templates())
+        files.update(
+            {
+                "README.md": (
+                    f"# {title}\n\n"
+                    "Workspace nay chua snapshot tim kiem, quyet dinh chon nguon "
+                    "va du lieu cong khai da thu. Khong co phan tich tu dong.\n"
+                ).encode("utf-8"),
+                "MODE_GUIDE.md": _guide("MARKET_DISCOVERY").encode("utf-8"),
+                "CHATGPT_TASK.md": _task("MARKET_DISCOVERY").encode("utf-8"),
+                "SOURCE_BOUNDARIES.md": _guide("MARKET_DISCOVERY").encode("utf-8"),
+            }
+        )
+        files["workspace_manifest.json"] = _canonical_bytes(manifest) + b"\n"
+        files["checksums.sha256"] = (
+            "\n".join(
+                f"{_sha256_bytes(files[name])}  {name}"
+                for name in sorted(files)
+            )
+            + "\n"
+        ).encode("utf-8")
+        pack_bytes = _zip_bytes(files)
+        manifest["pack_sha256"] = _sha256_bytes(pack_bytes)
+        files["workspace_manifest.json"] = _canonical_bytes(manifest) + b"\n"
+        files["checksums.sha256"] = (
+            "\n".join(
+                f"{_sha256_bytes(files[name])}  {name}"
+                for name in sorted(files)
+                if name != "checksums.sha256"
+            )
+            + "\n"
+        ).encode("utf-8")
+        pack_bytes = _zip_bytes(files)
+        manifest["pack_sha256"] = _sha256_bytes(pack_bytes)
+        Draft202012Validator(WORKSPACE_SCHEMA).validate(manifest)
+        workspace_dir.parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=".market-workspace.", dir=workspace_dir.parent))
+        try:
+            (staging / "research_workspace_pack.zip").write_bytes(pack_bytes)
+            _atomic_json(staging / "workspace.json", manifest)
+            os.replace(staging, workspace_dir)
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging)
+        return self.get_workspace(workspace_id), True
+
     def mark_sent(self, workspace_id: str) -> dict[str, Any]:
         path = self._workspace_dir(workspace_id) / "workspace.json"
         record = self.get_workspace(workspace_id)

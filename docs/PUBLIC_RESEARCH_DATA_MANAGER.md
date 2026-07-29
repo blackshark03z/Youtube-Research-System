@@ -180,3 +180,28 @@ strict public `viewCount > 1000`, and a hard request budget of 20.
 
 This acceptance closes only Milestone 3. It does not implement combined
 analysis, dual-mode owner flow, topic approval, or full operational acceptance.
+## Phase C — Market & Niche Discovery Funnel: COMPLETE
+
+Market Discovery extends `public_research_plan/1.0.0` with backward-compatible
+workflow metadata and immutable revision lineage. Revision 1 contains the owner
+question, market scope, phrases, candidate limits and Search Queries budget.
+Revision 2 references the exact snapshot and records explicit source selection,
+role, rationale, supported questions, collection limits and standard quota.
+
+The Research UI provides:
+
+- `/public-data/market-discovery`
+- `/public-data/market-discovery/new`
+- `/public-data/market-discovery/<plan_id>/candidates`
+- `/public-data/market-discovery/<plan_id>/results`
+
+Search Queries and standard quota are audited separately. The default Market
+Discovery view threshold is disabled; when enabled it is a strict inclusion
+filter only, exactly equal values are excluded, and missing values are not zero.
+Market Discovery Pack creation and Research Modes workspace creation are separate
+owner actions. No analysis, recommendation, score, Trends import, script,
+Research Brief, Evidence Ledger claim or Production Package is generated.
+
+Phase D — Manual Google Trends CSV Import: NOT_IMPLEMENTED
+Phase E — Incremental Competitor Monitoring: NOT_IMPLEMENTED
+Phase F — Post-publish Learning Loop: NOT_IMPLEMENTED

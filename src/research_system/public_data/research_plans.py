@@ -75,7 +75,17 @@ EXCLUDED_CATEGORIES = {
     "AUDIO",
     "DOWNLOADED_THUMBNAILS",
 }
-GENERIC_OBJECTIVES = {"test", "research", "collect data", "data", "collect", "nghien cuu", "thu du lieu"}
+GENERIC_OBJECTIVES = {
+    "test",
+    "niche",
+    "market",
+    "research",
+    "collect data",
+    "data",
+    "collect",
+    "nghien cuu",
+    "thu du lieu",
+}
 DEFAULT_EXCLUDED_CATEGORIES = sorted(EXCLUDED_CATEGORIES)
 
 PLAN_SCHEMA = {
@@ -123,7 +133,7 @@ PLAN_SCHEMA = {
         "target": {"type": ["object", "null"]},
         "source_selection_strategy": {"type": "string", "minLength": 1, "maxLength": 80},
         "owner_supplied_public_inputs": {"type": "array", "items": {"type": "object"}},
-        "selected_sources": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+        "selected_sources": {"type": "array", "items": {"type": "object"}},
         "candidate_source_snapshot_ids": {"type": "array", "items": {"type": "string"}},
         "requested_public_data_categories": {"type": "array", "minItems": 1, "items": {"enum": sorted(REQUESTED_PUBLIC_DATA_CATEGORIES)}},
         "explicitly_excluded_categories": {"type": "array", "items": {"enum": sorted(EXCLUDED_CATEGORIES)}},
@@ -140,6 +150,22 @@ PLAN_SCHEMA = {
         "associated_collection_jobs": {"type": "array", "items": {"type": "string"}},
         "resulting_datasets": {"type": "array", "items": {"type": "string"}},
         "no_analysis_declaration": {"type": "object"},
+        "workflow_type": {"enum": ["MARKET_DISCOVERY"]},
+        "market_discovery": {"type": "object"},
+        "previous_revision": {
+            "anyOf": [
+                {"type": "null"},
+                {
+                    "type": "object",
+                    "required": ["plan_id", "revision"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "plan_id": {"type": "string"},
+                        "revision": {"type": "integer", "minimum": 1},
+                    },
+                },
+            ]
+        },
     },
 }
 

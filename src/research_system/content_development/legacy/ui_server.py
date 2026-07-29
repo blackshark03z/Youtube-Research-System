@@ -20,6 +20,8 @@ from typing import Any
 
 from ...public_data import PublicDataError, PublicDataManager
 from ...public_data.ui import PUBLIC_DATA_PAGE
+from ...public_data.market_discovery import MarketDiscoveryService
+from ...public_data.market_discovery_ui import MARKET_DISCOVERY_PAGE
 from ...research_modes import ResearchModesError, ResearchModesManager
 from ...research_modes.ui import RESEARCH_MODES_PAGE
 from . import bounded_provider_evidence, bounded_research_foundation, channel_analytics_collector, channel_draft_readiness, channel_metrics, channel_oauth, channel_oauth_browser, channel_output_parser, channel_profile_lifecycle, channel_profile_registry, channel_project_bootstrap, channel_production_export, channel_projects, channel_prompt_bundle, channel_workflow, channel_workflow_write, channel_workspace, niche_opportunity_registry, opportunity_review_ledger, owner_research_brief_flow, research_brief_content_adapter, research_execution_plan
@@ -1247,6 +1249,37 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
         if parts[:3] == ["api", "v2", "public-data"]:
             manager = ctx["public_data_manager"]
             try:
+                if parts[:4] == ["api", "v2", "public-data", "market-discovery"]:
+                    market = MarketDiscoveryService(
+                        manager,
+                        ctx["research_modes_manager"],
+                    )
+                    if parts == ["api", "v2", "public-data", "market-discovery"]:
+                        if method == "GET":
+                            return 200, {"flows": market.list_flows()}
+                        if method == "POST":
+                            return 201, {"plan": market.create_draft(payload or {})}
+                    if len(parts) >= 5:
+                        plan_id = urllib.parse.unquote(parts[4])
+                        if method == "GET" and len(parts) == 5:
+                            return 200, market.summary(plan_id)
+                        if method == "POST" and len(parts) == 6:
+                            action = parts[5]
+                            if action == "confirm-discovery":
+                                return 200, {"plan": market.confirm_discovery(plan_id, payload or {})}
+                            if action == "discover":
+                                return 201, {"snapshot": market.dispatch_discovery(plan_id)}
+                            if action == "collection-revision":
+                                return 201, {"plan": market.create_collection_revision(plan_id, payload or {})}
+                            if action == "confirm-collection":
+                                return 200, {"plan": market.confirm_collection(plan_id, payload or {})}
+                            if action == "collect":
+                                return 201, market.dispatch_collection(plan_id)
+                            if action == "pack":
+                                return 201, {"pack": market.create_pack(plan_id)}
+                            if action == "workspace":
+                                return 201, market.create_workspace(plan_id)
+                    raise _v2_error("NOT_FOUND", "Market Discovery route was not found.", 404)
                 if parts == ["api", "v2", "public-data", "connection"]:
                     if method == "GET":
                         return 200, {"connection": manager.connection_status()}
@@ -8057,6 +8090,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/":
                 body = HTML_PAGE.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if parsed.path == "/public-data/market-discovery" or parsed.path.startswith("/public-data/market-discovery/"):
+                body = MARKET_DISCOVERY_PAGE.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
