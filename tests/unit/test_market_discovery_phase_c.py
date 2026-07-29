@@ -61,7 +61,7 @@ class FakeYouTube:
                     {
                         "id": {"kind": "youtube#channel", "channelId": CHANNEL_TWO},
                         "snippet": {
-                            "title": "Archive Channel",
+                            "title": "경제초고수 Café",
                             "channelId": CHANNEL_TWO,
                         },
                     },
@@ -179,6 +179,16 @@ def selected_source_payload(question: str, *, threshold: bool = False) -> dict:
                 "supports_questions": [question],
             }
         ],
+        "candidate_decisions": [
+            {
+                "candidate_identity": f"channel:{CHANNEL_ONE}",
+                "decision": "SELECTED",
+            },
+            {
+                "candidate_identity": f"channel:{CHANNEL_TWO}",
+                "decision": "SKIPPED_SCOPE_LIMIT",
+            },
+        ],
         "latest_video_limit": 25,
         "max_pages": 1,
         "maximum_candidate_videos": 25,
@@ -207,6 +217,7 @@ def test_market_objective_questions_scope_and_duplicate_query_validation(tmp_pat
     assert draft["workflow_type"] == "MARKET_DISCOVERY"
     assert draft["selected_sources"] == []
     assert draft["market_discovery"]["market_scope"]["region_code"] == "US"
+    assert draft["market_discovery"]["market_scope"]["api_region_context"] == "US"
     assert draft["market_discovery"]["market_scope"]["content_format"] == "DOCUMENTARY"
     assert client.calls == []
 
@@ -227,7 +238,7 @@ def test_discovery_confirmation_is_provider_free_and_dispatch_is_explicit(tmp_pa
     assert snapshot["search_queries_quota_consumed"] == 2
     assert snapshot["standard_quota_consumed"] == 0
     assert snapshot["official_request_count"] == 2
-    assert len(snapshot["items"]) == 3
+    assert len(snapshot["items"]) == 2
     duplicate = snapshot["items"][0]
     assert duplicate["duplicate_candidate"] is True
     assert [item["result_position"] for item in duplicate["provenance"]] == [1, 1]
@@ -235,12 +246,31 @@ def test_discovery_confirmation_is_provider_free_and_dispatch_is_explicit(tmp_pa
         "military history documentary",
         "history channel explainer",
     ]
+    second = snapshot["items"][1]
+    assert second["candidate_identity"] == f"channel:{CHANNEL_TWO}"
+    assert second["result_types"] == ["VIDEO", "CHANNEL"]
+    assert second["canonical_video_ids"] == [VIDEO_ONE]
     assert snapshot["no_analysis_declaration"]["candidate_score_present"] is False
     assert snapshot["no_analysis_declaration"]["recommendation_present"] is False
     assert all("score" not in item for item in snapshot["items"])
     assert service.dispatch_discovery(draft["plan_id"], client=client) == snapshot
     assert len(client.calls) == 2
     assert before != service.plans._path(draft["plan_id"], 1).read_bytes()
+
+
+def test_global_scope_preserves_explicit_api_region_context(tmp_path: Path) -> None:
+    client = FakeYouTube()
+    service = MarketDiscoveryService(manager(tmp_path, client))
+    payload = draft_payload()
+    payload["global_scope"] = True
+    payload["api_region_context"] = "US"
+    draft = service.create_draft(payload)
+    assert draft["market_discovery"]["market_scope"]["region_code"] == "GLOBAL"
+    service.confirm_discovery(draft["plan_id"], {"confirmation": DISCOVERY_CONFIRMATION})
+    snapshot = service.dispatch_discovery(draft["plan_id"], client=client)
+    assert snapshot["region_code"] == "GLOBAL"
+    assert snapshot["api_region_context"] == "US"
+    assert all(params["regionCode"] == "US" for resource, params in client.calls if resource == "search")
 
 
 @pytest.mark.parametrize(
@@ -323,6 +353,25 @@ def test_complete_synthetic_phase_c_flow_pack_workspace_and_idempotency(tmp_path
     assert repeated["deduplicated"] is True
     assert len(client.calls) == calls_after_collection
     assert discovery_calls == 2
+    detail = service.summary(revision_one["plan_id"])
+    assert detail["collection_review"]["successfully_resolved_sources"] == 1
+    assert detail["collection_review"]["candidate_video_count"] == 1
+    assert detail["collection_review"]["complete_public_records"] == 1
+    assert detail["collection_review"]["records_with_missing_fields"] == 0
+    assert detail["collection_review"]["per_channel"] == [
+        {
+            "canonical_channel_id": CHANNEL_ONE,
+            "channel_title": "Kinh tế công khai",
+            "candidate_videos": 1,
+            "complete_public_records": 1,
+            "unavailable_records": 0,
+            "collection_status": "COMPLETED",
+        }
+    ]
+    assert result["dataset"]["coverage"]["channel_coverage"][0]["video_count"] == 1
+    assert result["dataset"]["coverage"]["channel_coverage"][0]["row_count"] < (
+        result["dataset"]["coverage"]["row_count"]
+    )
 
     old_workspace = (
         tmp_path
@@ -349,15 +398,20 @@ def test_complete_synthetic_phase_c_flow_pack_workspace_and_idempotency(tmp_path
             "selection/owner_decisions.json",
             "collection/dataset_manifest.json",
             "collection/coverage_report.json",
+            "collection/market_collection_review.json",
+            "collection/dataset/videos.csv",
             "MANUAL_CHATGPT_TASK.md",
         }.issubset(names)
-        assert "Kinh tế" in archive.read("discovery/search_snapshot.json").decode("utf-8")
+        snapshot_text = archive.read("discovery/search_snapshot.json").decode("utf-8")
+        assert "Kinh tế" in snapshot_text
+        assert "경제초고수" in snapshot_text
+        assert "Café" in snapshot_text
     workspace_result = service.create_workspace(revision_one["plan_id"])
     workspace = workspace_result["workspace"]
     assert workspace["mode"] == "MARKET_DISCOVERY"
     assert workspace["external_analysis_import_count"] == 0
     assert workspace["no_analysis_declaration"]["analysis_performed"] is False
-    assert workspace["refresh_lineage"]["candidate_count"] == 3
+    assert workspace["refresh_lineage"]["candidate_count"] == 2
     assert workspace["refresh_lineage"]["search_queries_used"] == 2
     assert service.create_workspace(revision_one["plan_id"])["created"] is False
     assert hashlib.sha256(old_workspace.read_bytes()).hexdigest() == old_hash
@@ -373,6 +427,11 @@ def test_optional_threshold_missing_is_not_zero_and_ui_owner_copy() -> None:
         "Xác nhận và thu dữ liệu công khai",
         "Tạo Market Discovery Pack",
         "Tạo Market Discovery Workspace",
+        "Revision 1 đã xác nhận",
+        "Quyết định đã ghi",
+        "Market Discovery Pack",
+        "Tải ZIP workspace",
+        '["CONFIRMED","COMPLETED"].includes',
         "Google Trends CSV thủ công — Chưa triển khai",
         "không phải lượng tìm kiếm tuyệt đối",
         "Quay lại Content Intelligence",

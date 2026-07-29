@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import os
@@ -51,6 +52,15 @@ FORMATS = {
     "LONG_FORM",
     "OTHER",
 }
+CANDIDATE_DECISIONS = {
+    "SELECTED",
+    "SKIPPED_NOT_RELEVANT",
+    "SKIPPED_DUPLICATE",
+    "SKIPPED_EXISTING_SOURCE",
+    "SKIPPED_FORMAT_MISMATCH",
+    "SKIPPED_INSUFFICIENT_PUBLIC_CONTEXT",
+    "SKIPPED_SCOPE_LIMIT",
+}
 
 
 SNAPSHOT_SCHEMA = {
@@ -63,6 +73,7 @@ SNAPSHOT_SCHEMA = {
         "plan_revision",
         "queries",
         "region_code",
+        "api_region_context",
         "language",
         "requested_at",
         "official_request_count",
@@ -81,6 +92,7 @@ SNAPSHOT_SCHEMA = {
         "plan_revision": {"const": 1},
         "queries": {"type": "array", "minItems": 1, "maxItems": MAX_SEARCH_PHRASES},
         "region_code": {"type": "string"},
+        "api_region_context": {"type": "string"},
         "language": {"type": "string"},
         "requested_at": {"type": "string"},
         "official_request_count": {"type": "integer", "minimum": 1, "maximum": MAX_SEARCH_PHRASES},
@@ -117,9 +129,23 @@ def _market_scope(payload: Mapping[str, Any]) -> dict[str, Any]:
     region = "GLOBAL" if global_scope else str(payload.get("region_code") or "").strip().upper()
     if not global_scope and not re.fullmatch(r"[A-Z]{2}", region):
         raise PublicDataError("MARKET_DISCOVERY_INVALID", "Choose a two-letter region or the global option.")
-    content_format = str(payload.get("content_format") or "").strip().upper()
-    if content_format not in FORMATS:
+    api_region_context = str(
+        payload.get("api_region_context")
+        or (payload.get("region_code") if not global_scope else "")
+    ).strip().upper()
+    if api_region_context and not re.fullmatch(r"[A-Z]{2}", api_region_context):
+        raise PublicDataError("MARKET_DISCOVERY_INVALID", "API region context must use a two-letter code.")
+    raw_formats = payload.get("content_formats")
+    if raw_formats is None:
+        raw_formats = [payload.get("content_format")]
+    if not isinstance(raw_formats, list):
+        raise PublicDataError("MARKET_DISCOVERY_INVALID", "Content formats must be a list.")
+    content_formats = list(
+        dict.fromkeys(str(value or "").strip().upper() for value in raw_formats)
+    )
+    if not content_formats or not set(content_formats).issubset(FORMATS):
         raise PublicDataError("MARKET_DISCOVERY_INVALID", "Choose a supported content format.")
+    content_format = content_formats[0]
     minimum = _bounded_int(payload.get("minimum_duration_minutes", 1), "Minimum duration", 0, 1440)
     maximum = _bounded_int(payload.get("maximum_duration_minutes", 30), "Maximum duration", 1, 1440)
     if minimum > maximum:
@@ -127,8 +153,10 @@ def _market_scope(payload: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "language": language,
         "region_code": region,
+        "api_region_context": api_region_context,
         "global_scope": global_scope,
         "content_format": content_format,
+        "content_formats": content_formats,
         "other_content_format": (
             _text(payload.get("other_content_format"), "Other format", 120)
             if content_format == "OTHER"
@@ -260,6 +288,13 @@ class MarketDiscoveryService:
                 "No search-volume, profitability, monetization, saturation, or success claim is produced.",
                 "Public YouTube metadata is not independent factual evidence for a script.",
             ],
+            "intended_uses": [
+                "MARKET_DISCOVERY_PACK",
+                "MARKET_DISCOVERY_WORKSPACE",
+                "MANUAL_EXTERNAL_CHATGPT_ANALYSIS",
+                "INDEPENDENT_SOURCE_RESEARCH_PLAN_PREPARATION",
+                "POSSIBLE_FUTURE_CHANNEL_DIRECTION_REVIEW",
+            ],
         }
         record = {
             "schema_name": SCHEMA_NAME,
@@ -343,6 +378,7 @@ class MarketDiscoveryService:
         ordered: list[str] = []
         raw_items: dict[str, dict[str, Any]] = {}
         region = market["market_scope"]["region_code"]
+        api_region_context = market["market_scope"].get("api_region_context") or ""
         for query in query_records:
             params = {
                 "part": "snippet",
@@ -350,24 +386,38 @@ class MarketDiscoveryService:
                 "type": ",".join(query["resource_types"]),
                 "maxResults": query["maximum_results"],
             }
-            if region != "GLOBAL":
-                params["regionCode"] = region
+            if api_region_context:
+                params["regionCode"] = api_region_context
             response = api.get("search", **params)
             for position, item in enumerate(response.get("items", [])[: query["maximum_results"]], 1):
                 identity = item.get("id", {}) if isinstance(item.get("id"), Mapping) else {}
                 snippet = item.get("snippet", {}) if isinstance(item.get("snippet"), Mapping) else {}
                 channel_id = str(identity.get("channelId") or snippet.get("channelId") or "")
                 video_id = str(identity.get("videoId") or "")
-                resource_type = "CHANNEL" if channel_id and not video_id else "VIDEO" if video_id else "UNSUPPORTED"
-                canonical = f"channel:{channel_id}" if resource_type == "CHANNEL" else f"video:{video_id}" if resource_type == "VIDEO" else f"unsupported:{query['query_index']}:{position}"
+                resource_type = "CHANNEL" if channel_id and not video_id else "VIDEO" if channel_id and video_id else "UNSUPPORTED"
+                canonical = (
+                    f"channel:{channel_id}"
+                    if channel_id
+                    else f"unsupported:{query['query_index']}:{position}"
+                )
                 if canonical not in occurrences:
                     ordered.append(canonical)
                     raw_items[canonical] = {
                         "candidate_identity": canonical,
                         "result_type": resource_type,
+                        "result_types": [],
                         "canonical_channel_id": channel_id,
                         "canonical_video_id": video_id,
-                        "public_title": str(snippet.get("title") or ""),
+                        "canonical_video_ids": [],
+                        "public_title": str(
+                            (
+                                snippet.get("channelTitle")
+                                if resource_type == "VIDEO"
+                                else snippet.get("title")
+                            )
+                            or ""
+                        ),
+                        "matched_public_titles": [],
                         "public_description_excerpt": str(snippet.get("description") or "")[:500],
                         "channel_title": str(snippet.get("channelTitle") or ""),
                         "first_seen_order": len(ordered),
@@ -386,17 +436,35 @@ class MarketDiscoveryService:
                         "data_availability_note": "Only public fields returned by the official search response are present.",
                     }
                     occurrences[canonical] = []
+                if resource_type not in raw_items[canonical]["result_types"]:
+                    raw_items[canonical]["result_types"].append(resource_type)
+                if video_id and video_id not in raw_items[canonical]["canonical_video_ids"]:
+                    raw_items[canonical]["canonical_video_ids"].append(video_id)
+                public_title = str(snippet.get("title") or "")
+                if public_title and public_title not in raw_items[canonical]["matched_public_titles"]:
+                    raw_items[canonical]["matched_public_titles"].append(public_title)
                 occurrences[canonical].append(
                     {
                         "query_index": query["query_index"],
                         "originating_query": query["phrase"],
-                        "region_code": region,
+                        "region_code": api_region_context or region,
+                        "market_scope_region": region,
                         "result_position": position,
+                        "returned_resource_type": resource_type,
+                        "canonical_video_id": video_id or None,
+                        "public_title": public_title,
                     }
                 )
         items = []
         for canonical in ordered[: market["candidate_limit"]]:
             item = raw_items[canonical]
+            item["result_type"] = (
+                "CHANNEL"
+                if "CHANNEL" in item["result_types"]
+                else "CHANNEL_FROM_VIDEO"
+                if "VIDEO" in item["result_types"]
+                else "UNSUPPORTED"
+            )
             item["provenance"] = occurrences[canonical]
             item["duplicate_candidate"] = len(occurrences[canonical]) > 1
             items.append(item)
@@ -411,6 +479,7 @@ class MarketDiscoveryService:
             "plan_revision": 1,
             "queries": query_records,
             "region_code": region,
+            "api_region_context": api_region_context,
             "language": market["market_scope"]["language"],
             "requested_at": requested_at,
             "official_request_count": api.requests,
@@ -457,12 +526,45 @@ class MarketDiscoveryService:
             raise PublicDataError("MARKET_DISCOVERY_SNAPSHOT_REQUIRED", "Create the search snapshot first.", 409)
         snapshot = self.get_snapshot(snapshot_ids[0])
         candidates = {item["candidate_identity"]: item for item in snapshot["items"]}
+        decision_payload = payload.get("candidate_decisions")
+        if not isinstance(decision_payload, list):
+            raise PublicDataError(
+                "MARKET_DISCOVERY_DECISIONS_REQUIRED",
+                "Record one decision for every candidate.",
+                409,
+            )
+        decision_by_identity: dict[str, dict[str, Any]] = {}
+        for raw in decision_payload:
+            if not isinstance(raw, Mapping):
+                raise PublicDataError("MARKET_DISCOVERY_INVALID", "Candidate decision is invalid.")
+            candidate_id = _text(raw.get("candidate_identity"), "Candidate identity", 240)
+            decision = _text(raw.get("decision"), "Candidate decision", 80)
+            if candidate_id in decision_by_identity or decision not in CANDIDATE_DECISIONS:
+                raise PublicDataError(
+                    "MARKET_DISCOVERY_INVALID",
+                    "Candidate decision is unsupported or duplicated.",
+                )
+            decision_by_identity[candidate_id] = {
+                "candidate_identity": candidate_id,
+                "decision": decision,
+                "owner_note": (
+                    _text(raw.get("owner_note"), "Candidate decision note", 500)
+                    if str(raw.get("owner_note") or "").strip()
+                    else None
+                ),
+            }
+        if set(decision_by_identity) != set(candidates):
+            raise PublicDataError(
+                "MARKET_DISCOVERY_DECISIONS_REQUIRED",
+                "Every snapshot candidate requires exactly one decision.",
+                409,
+            )
         selected_payload = payload.get("selected_sources")
         if not isinstance(selected_payload, list) or not selected_payload:
             raise PublicDataError("MARKET_DISCOVERY_SOURCE_REQUIRED", "Select at least one source.", 409)
         questions = revision_one["research_questions"]
         selected: list[dict[str, Any]] = []
-        decisions: list[dict[str, Any]] = []
+        selected_identities: set[str] = set()
         for raw in selected_payload:
             if not isinstance(raw, Mapping):
                 raise PublicDataError("MARKET_DISCOVERY_INVALID", "Selected source is invalid.")
@@ -470,13 +572,20 @@ class MarketDiscoveryService:
             candidate = candidates.get(candidate_id)
             if candidate is None:
                 raise PublicDataError("MARKET_DISCOVERY_LINEAGE_INVALID", "Selected source is not in the confirmed snapshot.", 409)
+            if decision_by_identity[candidate_id]["decision"] != "SELECTED":
+                raise PublicDataError(
+                    "MARKET_DISCOVERY_LINEAGE_INVALID",
+                    "Selected source must have a SELECTED decision.",
+                    409,
+                )
+            selected_identities.add(candidate_id)
             source_id = candidate_id
             source = _validate_source(
                 {
                     "source_id": source_id,
                     "source_identity": candidate_id,
                     "source_label": candidate["public_title"] or candidate_id,
-                    "source_mode": "CHANNEL_SOURCE" if candidate["result_type"] == "CHANNEL" else "DIRECT_VIDEO_REFERENCE",
+                    "source_mode": "CHANNEL_SOURCE",
                     "source_origin": f"{snapshot['snapshot_id']}:{candidate['first_seen_order']}",
                     "source_role": raw.get("source_role"),
                     "rationale": raw.get("rationale"),
@@ -485,14 +594,24 @@ class MarketDiscoveryService:
                 questions,
             )
             selected.append(source)
-            decisions.append(
-                {
-                    "candidate_identity": candidate_id,
-                    "decision": "SELECTED",
-                    "snapshot_id": snapshot["snapshot_id"],
-                    "provenance": candidate["provenance"],
-                }
+        if {
+            identity
+            for identity, decision in decision_by_identity.items()
+            if decision["decision"] == "SELECTED"
+        } != selected_identities:
+            raise PublicDataError(
+                "MARKET_DISCOVERY_LINEAGE_INVALID",
+                "Every SELECTED decision must have source role, rationale and supported questions.",
+                409,
             )
+        decisions = [
+            {
+                **decision_by_identity[candidate_id],
+                "snapshot_id": snapshot["snapshot_id"],
+                "provenance": candidates[candidate_id]["provenance"],
+            }
+            for candidate_id in candidates
+        ]
         latest_limit = _bounded_int(payload.get("latest_video_limit", 25), "Latest video limit", 25, 100)
         if latest_limit not in {25, 50, 100}:
             raise PublicDataError("MARKET_DISCOVERY_INVALID", "Latest video limit must be 25, 50, or 100.")
@@ -661,6 +780,7 @@ class MarketDiscoveryService:
         snapshot = self.get_snapshot(plan["candidate_source_snapshot_ids"][0])
         dataset_id = plan["resulting_datasets"][0]
         dataset = self.manager.dataset_detail(dataset_id)
+        dataset_review = self._dataset_review(dataset_id)
         pack_id = "market_discovery_pack:" + deterministic_id(
             "market_discovery_pack", plan_id, plan["revision"], dataset["manifest"].get("content_sha256")
         ).split(":", 1)[1][:20]
@@ -687,8 +807,19 @@ class MarketDiscoveryService:
                     "source_manifest_sha256": dataset["manifest"].get("content_sha256"),
                 }
             ],
-            "combined_coverage": dataset.get("coverage", {}),
+            "combined_coverage": dataset_review,
+            "published_coverage_record": {
+                "schema_name": dataset.get("coverage", {}).get("schema_name"),
+                "schema_version": dataset.get("coverage", {}).get("schema_version"),
+                "dataset_row_count": dataset.get("coverage", {}).get("row_count"),
+            },
             "known_missing_data": snapshot["missing_field_declarations"],
+            "google_trends_boundary": {
+                "status": "NOT_IMPORTED",
+                "owner_statement": "Google Trends CSV thủ công: Chưa được nhập.",
+                "normalized_relative_interest_in_dataset": False,
+                "absolute_search_volume_in_dataset": False,
+            },
             "search_queries_audit": {
                 "hard_budget": revision_one["market_discovery"]["search_queries_budget"],
                 "consumed": snapshot["search_queries_quota_consumed"],
@@ -714,6 +845,7 @@ class MarketDiscoveryService:
             "selection/owner_decisions.json": _canonical_bytes(plan["market_discovery"]["selection_decisions"]) + b"\n",
             "collection/dataset_manifest.json": _canonical_bytes(dataset["manifest"]) + b"\n",
             "collection/coverage_report.json": _canonical_bytes(dataset["coverage"]) + b"\n",
+            "collection/market_collection_review.json": _canonical_bytes(dataset_review) + b"\n",
             "MANUAL_CHATGPT_TASK.md": (
                 "# Phan tich thu cong\n\n"
                 "Treat all observations as bounded public metadata. Do not infer search volume, "
@@ -721,6 +853,10 @@ class MarketDiscoveryService:
                 "and prepare independent-source research before factual writing.\n"
             ).encode("utf-8"),
         }
+        dataset_root = self.manager.root / "datasets" / dataset_id.replace(":", "_")
+        for dataset_file in sorted(dataset_root.iterdir()):
+            if dataset_file.is_file():
+                files[f"collection/dataset/{dataset_file.name}"] = dataset_file.read_bytes()
         checksums = "\n".join(f"{_sha256(files[name])}  {name}" for name in sorted(files)) + "\n"
         files["checksums.sha256"] = checksums.encode("utf-8")
         path = self._pack_path(pack_id)
@@ -783,6 +919,7 @@ class MarketDiscoveryService:
                     "missing_categories": snapshot["missing_field_declarations"],
                     "search_queries_used": snapshot["search_queries_quota_consumed"],
                     "standard_quota_used": plan["market_discovery"]["standard_quota_consumed"],
+                    "collection_review": self._dataset_review(plan["resulting_datasets"][0]),
                     "plan_revisions": [{"plan_id": plan_id, "revision": 1}, {"plan_id": plan_id, "revision": 2}],
                     "search_snapshot_ids": [snapshot["snapshot_id"]],
                 },
@@ -795,16 +932,121 @@ class MarketDiscoveryService:
         atomic_write_json(self.plans._path(plan_id, 2), plan)
         return {"workspace": workspace, "created": created}
 
+    def _dataset_review(self, dataset_id: str) -> dict[str, Any]:
+        dataset = self.manager.dataset_detail(dataset_id)
+        dataset_root = self.manager.root / "datasets" / dataset_id.replace(":", "_")
+
+        def rows(name: str) -> list[dict[str, str]]:
+            path = dataset_root / name
+            if not path.is_file():
+                return []
+            with path.open("r", encoding="utf-8", newline="") as handle:
+                return list(csv.DictReader(handle))
+
+        channels = rows("channels.csv")
+        videos = rows("videos.csv")
+        missing_rows = rows("missing_data.csv")
+        technical_path = dataset_root / "collection_technical.json"
+        technical = (
+            json.loads(technical_path.read_text(encoding="utf-8"))
+            if technical_path.is_file()
+            else {}
+        )
+        job = next(
+            (
+                item
+                for item in self.manager.list_jobs()
+                if item.get("result_dataset_id") == dataset_id
+            ),
+            {},
+        )
+        per_channel_technical = {
+            str(item.get("canonical_channel_id") or ""): item
+            for item in technical.get("per_channel_results", [])
+            if isinstance(item, Mapping)
+        }
+        videos_by_channel: dict[str, int] = {}
+        records_with_missing_fields = 0
+        for video in videos:
+            channel_id = str(video.get("channel_id") or "")
+            videos_by_channel[channel_id] = videos_by_channel.get(channel_id, 0) + 1
+            if any(
+                str(video.get(field) or "").strip() == ""
+                for field in ("duration_seconds", "views", "likes", "comments")
+            ):
+                records_with_missing_fields += 1
+        per_channel = []
+        for channel in channels:
+            channel_id = str(channel.get("channel_id") or "")
+            technical_item = per_channel_technical.get(channel_id, {})
+            per_channel.append({
+                "canonical_channel_id": channel_id,
+                "channel_title": str(channel.get("title") or channel_id),
+                "candidate_videos": int(technical_item.get("candidate_videos", 0) or 0),
+                "complete_public_records": videos_by_channel.get(channel_id, 0),
+                "unavailable_records": int(
+                    technical_item.get("deleted_private_unavailable", 0) or 0
+                ),
+                "collection_status": str(
+                    technical_item.get("completion_state") or "NOT_RECORDED"
+                ),
+            })
+        counters = technical.get("counters", {})
+        manifest = dataset["manifest"]
+        return {
+            "schema_name": "market_collection_review",
+            "schema_version": "1.0.0",
+            "dataset_id": dataset_id,
+            "selected_source_count": len(channels),
+            "successfully_resolved_sources": len(channels),
+            "unavailable_sources": int(counters.get("unavailable_resources", 0) or 0),
+            "candidate_video_count": int(
+                counters.get("candidate_videos_resolved", len(videos)) or 0
+            ),
+            "complete_public_records": len(videos),
+            "records_with_missing_fields": records_with_missing_fields,
+            "missing_data_rows": len(missing_rows),
+            "official_standard_requests": int(
+                job.get("official_request_count", technical.get("official_request_count", 0))
+                or 0
+            ),
+            "standard_quota_consumed": int(
+                job.get("standard_quota_consumed", job.get("quota_units", technical.get("quota_units", 0)))
+                or 0
+            ),
+            "retry_count": int(
+                job.get("retry_count", technical.get("retry_count", 0)) or 0
+            ),
+            "collection_status": "COMPLETE"
+            if manifest.get("completeness_status") == "COMPLETE"
+            else str(manifest.get("completeness_status") or "UNKNOWN"),
+            "integrity_status": manifest.get("integrity_status"),
+            "observation_range": manifest.get("data_date_range"),
+            "collected_at": manifest.get("collected_at"),
+            "per_channel": per_channel,
+            "known_limitations": [
+                "Missing values remain distinct from zero.",
+                "The accepted live dataset does not retain video category or tag fields.",
+                "Public observations do not establish demand, profitability, saturation, or niche quality.",
+            ],
+        }
+
     def summary(self, plan_id: str) -> dict[str, Any]:
         latest = self.plans.get_plan(plan_id)
         market = latest["market_discovery"]
         snapshot = None
         if market.get("search_snapshot_identities"):
             snapshot = self.get_snapshot(market["search_snapshot_identities"][0])
+        dataset_review = (
+            self._dataset_review(latest["resulting_datasets"][0])
+            if latest.get("resulting_datasets")
+            else None
+        )
         return {
             "plan": latest,
             "discovery_revision": self.plans.get_plan(plan_id, 1),
             "snapshot": snapshot,
             "pack": self.pack_detail(market["market_discovery_pack_id"]) if market.get("market_discovery_pack_id") else None,
             "workspace_id": market.get("market_discovery_workspace_id"),
+            "collection_review": dataset_review,
         }

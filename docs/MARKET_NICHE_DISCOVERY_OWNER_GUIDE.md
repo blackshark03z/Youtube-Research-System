@@ -7,6 +7,7 @@
 5. Select `Xác nhận và tìm nguồn ứng viên` to create one bounded official search snapshot.
 6. Review candidates in returned order. The order is not a score or recommendation.
 7. Select sources and provide a role, meaningful rationale and supported questions for each.
+   Record one explicit decision for every candidate, including candidates that are skipped.
 8. Create and review revision 2, then confirm it with `XAC_NHAN_NGUON_VA_PHAM_VI_THU`.
 9. Select `Xác nhận và thu dữ liệu công khai` to create one bounded public collection.
 10. Review coverage, unavailable fields, missing values and the separate quota audits.
@@ -22,3 +23,43 @@ transcripts, audio, video or downloaded thumbnails.
 
 Google Trends CSV import is not implemented. It is not scraped and no unofficial
 endpoint is called.
+
+Video search results are consolidated by canonical channel identity while
+preserving the originating video, query and result position. The portable pack
+contains the complete published public dataset files, not only its manifest.
+
+## First live completed example
+
+The first bounded live run used the title `Khám phá các niche lịch sử dài tập
+bằng tiếng Anh` and the five confirmed queries:
+
+- `ancient civilizations documentary`
+- `forgotten empires history documentary`
+- `medieval history documentary`
+- `historical mysteries explained`
+- `rise and fall of civilizations documentary`
+
+The search snapshot returned 50 raw occurrences and 23 canonical channel
+candidates. Manual review selected five sources: Timeline - World History
+Documentaries (`UC88lvyJe7aHZmcvzvubDFRg`) as a packaging reference, Fall of
+Civilizations (`UCT6Y5JJPKe_JDMivpKgVXew`) as a market reference, Uncharted
+Mysteries (`UCtrFDttZdb4QxBpQc3fi1Cg`) as a packaging reference, History Time
+(`UCN9v4QG3AQEP3zuRvVs2dAg`) as a topic reference, and Chronicle - Medieval
+History Documentaries (`UCOk2CgtW_euf-9w34fnYQnA`) as a topic reference. Each
+selection has a visible-observation rationale; the run made no score,
+recommendation, demand, profitability or success claim.
+
+The run used 5 Search Queries and 9 standard requests. One public dataset
+contains 5 channels and 125 complete video records, 25 per selected channel,
+with no unavailable source, missing row or retry. The public view threshold was
+disabled. The immutable Market Discovery Pack is
+`market_discovery_pack:c88d86623e03ab8ff213` with SHA-256
+`07c6083ae20cf73a7e4610727ed23c5c395b0a5c25eae95702edc856a0627d86`.
+The immutable Market Discovery workspace is
+`research_workspace:18b976dee1f72f9780b1` with pack SHA-256
+`8b92b7c84efa85de17afa6494bdde36be2c07f643e1201d01f54099ea42b9558`.
+
+The dataset remains public observation only. The accepted live dataset does
+not retain video category or tag fields, and Google Trends remains
+`Google Trends CSV thủ công: Chưa được nhập.` No factual script or niche
+recommendation should be produced from this run without independent sources.

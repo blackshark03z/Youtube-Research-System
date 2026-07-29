@@ -1036,7 +1036,8 @@ class PublicDataManager:
         channel_ids = sorted({str(row.get("channel_id")) for rows in rows_by_table.values() for row in rows if str(row.get("channel_id") or "")})
         if source.get("canonical_channel_id"):
             channel_ids = [source["canonical_channel_id"]]
-        included_channels = [{"studio_channel_id": source["source_id"] if value == source.get("canonical_channel_id") else deterministic_id("public_channel", value), "channel_classification": "COMPETITOR_CHANNEL"} for value in (channel_ids or [source["source_id"]])]
+        canonical_channel_ids = channel_ids or [source["source_id"]]
+        included_channels = [{"studio_channel_id": source["source_id"] if value == source.get("canonical_channel_id") else deterministic_id("public_channel", value), "channel_classification": "COMPETITOR_CHANNEL"} for value in canonical_channel_ids]
         row_count = sum(len(rows) for rows in rows_by_table.values())
         content_material = b"".join(name.encode("utf-8") + b"\0" + files[name] for name in sorted(files))
         missing_data = [{"category": reason, "status": "UNAVAILABLE", "reason": reason.replace("_", " ").title()} for reason in sorted(set(missing))]
@@ -1068,13 +1069,42 @@ class PublicDataManager:
         for field in ("views", "likes", "comments", "subscriber_count"):
             values = [row.get(field) for row in metric_rows if field in row]
             metric_availability.append({"category": field, "status": "COLLECTED" if any(value is not None and value != "" for value in values) else "UNAVAILABLE", "zero_value_count": sum(1 for value in values if value == 0)})
+        channel_coverage = []
+        for channel_id, included_channel in zip(canonical_channel_ids, included_channels):
+            channel_videos = [
+                row for row in rows_by_table.get("videos.csv", [])
+                if str(row.get("channel_id") or "") == channel_id
+            ]
+            channel_rows_count = sum(
+                1
+                for rows in rows_by_table.values()
+                for row in rows
+                if str(row.get("channel_id") or "") == channel_id
+            )
+            channel_dates = sorted({
+                str(row.get("published_at"))[:10]
+                for row in channel_videos
+                if re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}.*",
+                    str(row.get("published_at") or ""),
+                )
+            })
+            channel_coverage.append({
+                "studio_channel_id": included_channel["studio_channel_id"],
+                "video_count": len(channel_videos),
+                "date_range": {
+                    "start_date": channel_dates[0] if channel_dates else snapshot_date,
+                    "end_date": channel_dates[-1] if channel_dates else snapshot_date,
+                },
+                "row_count": channel_rows_count,
+            })
         shared_coverage = self.contracts.validate("coverage_report", {
             "schema_name": "coverage_report", "schema_version": CONTRACT_VERSION, "coverage_report_id": deterministic_id("public_coverage", dataset_id),
             "dataset_id": dataset_id, "data_access_classification": "PUBLIC", "requested_data_categories": requested,
             "collected_data_categories": collected_categories, "unavailable_data_categories": sorted({item["category"] for item in missing_data}),
             "unsupported_data_categories": [], "permission_failures": [],
             "partial_collections": ([{"category": "request_budget", "reason": "The bounded request budget ended before all requested pages were collected."}] if coverage.get("budget_exhausted") else []),
-            "channel_coverage": [{"studio_channel_id": item["studio_channel_id"], "video_count": len(rows_by_table.get("videos.csv", [])), "date_range": date_range, "row_count": row_count} for item in included_channels],
+            "channel_coverage": channel_coverage,
             "row_count": row_count, "freshness_status": "CURRENT", "metric_availability": metric_availability,
             "warnings": (["Hidden or unavailable public values remain missing and are not zero."] if missing_data else []), "collection_errors": [], "created_at": collected_at,
         })
