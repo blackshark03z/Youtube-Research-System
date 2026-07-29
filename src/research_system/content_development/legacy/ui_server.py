@@ -18,7 +18,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from ...public_data import PublicDataError, PublicDataManager
+from ...public_data import (
+    NicheRadarError,
+    NicheRadarService,
+    OfficialYouTubeNicheRadarAdapter,
+    PublicDataError,
+    PublicDataManager,
+)
 from ...public_data.ui import PUBLIC_DATA_PAGE
 from ...public_data.market_discovery import MarketDiscoveryService
 from ...public_data.market_discovery_ui import MARKET_DISCOVERY_PAGE
@@ -943,6 +949,8 @@ def build_app_context(
     research_environment=None,
     public_data_manager=None,
     research_modes_manager=None,
+    niche_radar_service=None,
+    niche_radar_provider=None,
 ) -> dict:
     resolved_root = Path(root or ROOT).resolve()
     return {
@@ -967,6 +975,8 @@ def build_app_context(
         "research_modes_manager": (
             research_modes_manager or ResearchModesManager(resolved_root)
         ),
+        "niche_radar_service": niche_radar_service,
+        "niche_radar_provider": niche_radar_provider,
     }
 
 
@@ -1244,6 +1254,53 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                             )
                 raise _v2_error("NOT_FOUND", "Research Modes route was not found.", 404)
             except ResearchModesError as exc:
+                raise _v2_error(exc.code, exc.message, exc.status) from exc
+
+        if parts[:3] == ["api", "v2", "niche-radar"]:
+            manager = ctx["public_data_manager"]
+            radar = ctx.get("niche_radar_service") or NicheRadarService(manager.root)
+            try:
+                if parts == ["api", "v2", "niche-radar"]:
+                    if method == "GET":
+                        return 200, {
+                            "service": "NICHE_RADAR_COMPETITOR_DISCOVERY",
+                            "schema_version": "1.0.0",
+                            "markets": ["US", "KR"],
+                            "live_mutations": 0,
+                        }
+                if (
+                    method == "GET"
+                    and len(parts) == 5
+                    and parts[:4] == ["api", "v2", "niche-radar", "snapshots"]
+                ):
+                    return 200, {"snapshot": radar.get_snapshot(urllib.parse.unquote(parts[4]))}
+                if parts == ["api", "v2", "niche-radar", "scope-preview"] and method == "POST":
+                    return 200, radar.preview_scope(payload or {})
+                if parts == ["api", "v2", "niche-radar", "snapshots"] and method == "POST":
+                    provider = ctx.get("niche_radar_provider")
+                    if provider is None:
+                        provider = OfficialYouTubeNicheRadarAdapter(manager._client())
+                    return 201, {
+                        "snapshot": radar.create_snapshot(
+                            payload.get("scope") if isinstance(payload.get("scope"), dict) else payload or {},
+                            provider=provider,
+                            confirmation=str(payload.get("confirmation") or ""),
+                        )
+                    }
+                if parts == ["api", "v2", "niche-radar", "compare"] and method == "POST":
+                    snapshots = payload.get("snapshots") if isinstance(payload.get("snapshots"), list) else []
+                    return 200, {"comparison": radar.compare_snapshots(snapshots)}
+                if parts == ["api", "v2", "niche-radar", "watchlists"] and method == "POST":
+                    return 201, {
+                        "watchlist": radar.save_watchlist(
+                            payload.get("snapshot") if isinstance(payload.get("snapshot"), dict) else {},
+                            candidate_id=str(payload.get("candidate_id") or ""),
+                            owner_label=str(payload.get("owner_label") or ""),
+                            channel_decisions=payload.get("channel_decisions") if isinstance(payload.get("channel_decisions"), list) else [],
+                        )
+                    }
+                raise _v2_error("NOT_FOUND", "Niche Radar route was not found.", 404)
+            except NicheRadarError as exc:
                 raise _v2_error(exc.code, exc.message, exc.status) from exc
 
         if parts[:3] == ["api", "v2", "public-data"]:
