@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import zipfile
+import csv
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from research_system.public_data.market_discovery import (
     MarketDiscoveryService,
 )
 from research_system.public_data.market_discovery_ui import MARKET_DISCOVERY_PAGE
+from research_system.public_data.service import _video_observation
 from research_system.research_modes import ResearchModesManager
 from research_system.content_development.legacy import ui_server
 
@@ -106,6 +108,8 @@ class FakeYouTube:
                             "title": "Public market observation",
                             "publishedAt": "2026-01-01T00:00:00Z",
                             "description": "Public description",
+                            "categoryId": "27",
+                            "tags": ["lịch sử", "history", "ordered tag"],
                             "thumbnails": {},
                         },
                         "statistics": {
@@ -364,10 +368,13 @@ def test_complete_synthetic_phase_c_flow_pack_workspace_and_idempotency(tmp_path
             "channel_title": "Kinh tế công khai",
             "candidate_videos": 1,
             "complete_public_records": 1,
-            "unavailable_records": 0,
-            "collection_status": "COMPLETED",
-        }
-    ]
+                "unavailable_records": 0,
+                "collection_status": "COMPLETED",
+                "videos_with_category_id": 1,
+                "videos_with_tags": 1,
+                "videos_where_tags_not_returned": 0,
+            }
+        ]
     assert result["dataset"]["coverage"]["channel_coverage"][0]["video_count"] == 1
     assert result["dataset"]["coverage"]["channel_coverage"][0]["row_count"] < (
         result["dataset"]["coverage"]["row_count"]
@@ -416,6 +423,175 @@ def test_complete_synthetic_phase_c_flow_pack_workspace_and_idempotency(tmp_path
     assert service.create_workspace(revision_one["plan_id"])["created"] is False
     assert hashlib.sha256(old_workspace.read_bytes()).hexdigest() == old_hash
     assert len(client.calls) == calls_after_collection
+
+    original_dataset_root = (
+        public.root
+        / "datasets"
+        / result["dataset"]["manifest"]["dataset_id"].replace(":", "_")
+    )
+    original_pack_root = pack_path.parent
+    original_workspace_root = (
+        tmp_path
+        / "research_modes"
+        / "workspaces"
+        / workspace["workspace_id"].replace(":", "_")
+    )
+    protected = {
+        path: (path.read_bytes(), path.stat().st_mtime_ns)
+        for root in (original_dataset_root, original_pack_root, original_workspace_root)
+        for path in root.rglob("*")
+        if path.is_file()
+    }
+    plan_bytes = {
+        revision: service.plans._path(revision_one["plan_id"], revision).read_bytes()
+        for revision in (1, 2)
+    }
+    correction = service.correct_video_metadata_retention(revision_one["plan_id"])
+    assert len(client.calls) == calls_after_collection
+    assert correction["provider_requests_during_correction"] == 0
+    assert correction["original_dataset_id"] == result["dataset"]["manifest"]["dataset_id"]
+    corrected_root = (
+        public.root
+        / "datasets"
+        / correction["corrected_dataset_id"].replace(":", "_")
+    )
+    with (corrected_root / "videos.csv").open(encoding="utf-8", newline="") as handle:
+        corrected_rows = list(csv.DictReader(handle))
+    assert len(corrected_rows) == 1
+    assert corrected_rows[0]["category_id"] == "27"
+    assert corrected_rows[0]["category_state"] == "PRESENT"
+    assert json.loads(corrected_rows[0]["tags_json"]) == [
+        "lịch sử",
+        "history",
+        "ordered tag",
+    ]
+    assert corrected_rows[0]["tags_state"] == "PRESENT"
+    assert correction["metadata_coverage"] == {
+        "video_count": 1,
+        "videos_with_category_id": 1,
+        "videos_without_category_id": 0,
+        "videos_with_tags": 1,
+        "videos_where_tags_not_returned": 0,
+        "total_tags_retained": 3,
+        "per_channel": [
+            {
+                "canonical_channel_id": CHANNEL_ONE,
+                "channel_title": "Kinh tế công khai",
+                "videos": 1,
+                "videos_with_category_id": 1,
+                "videos_without_category_id": 0,
+                "videos_with_tags": 1,
+                "videos_where_tags_not_returned": 0,
+                "total_tags_retained": 3,
+            }
+        ],
+        "category_title_mapping": "LOCAL_ACCEPTED_MAPPING_ONLY; unresolved titles remain blank",
+    }
+    corrected_pack_path = service._pack_path(correction["corrected_pack_id"])
+    with zipfile.ZipFile(corrected_pack_path) as archive:
+        assert json.loads(
+            archive.read("correction/lineage.json").decode("utf-8")
+        )["correction_reason"] == "MARKET_DISCOVERY_VIDEO_METADATA_RETENTION_FIX"
+        assert "lịch sử" in archive.read("collection/dataset/videos.csv").decode("utf-8")
+    first = {
+        "correction": service._correction_path(revision_one["plan_id"]).read_bytes(),
+        "pack": corrected_pack_path.read_bytes(),
+        "workspace": (
+            tmp_path
+            / "research_modes"
+            / "workspaces"
+            / correction["corrected_workspace_id"].replace(":", "_")
+            / "research_workspace_pack.zip"
+        ).read_bytes(),
+    }
+    repeated_correction = service.correct_video_metadata_retention(revision_one["plan_id"])
+    assert repeated_correction == correction
+    assert service._correction_path(revision_one["plan_id"]).read_bytes() == first["correction"]
+    assert corrected_pack_path.read_bytes() == first["pack"]
+    assert (
+        tmp_path
+        / "research_modes"
+        / "workspaces"
+        / correction["corrected_workspace_id"].replace(":", "_")
+        / "research_workspace_pack.zip"
+    ).read_bytes() == first["workspace"]
+    for path, (content, timestamp) in protected.items():
+        assert path.read_bytes() == content
+        assert path.stat().st_mtime_ns == timestamp
+    for revision, content in plan_bytes.items():
+        assert service.plans._path(revision_one["plan_id"], revision).read_bytes() == content
+    assert len(client.calls) == calls_after_collection
+    context = ui_server.build_app_context(
+        root=tmp_path,
+        public_data_manager=public,
+        research_modes_manager=modes,
+    )
+    route_status, route_result = ui_server.dispatch_v2_request(
+        "POST",
+        (
+            "/api/v2/public-data/market-discovery/"
+            f"{revision_one['plan_id']}/metadata-correction"
+        ),
+        context=context,
+    )
+    assert route_status == 201
+    assert route_result["correction"] == correction
+    download_status, download = ui_server.dispatch_v2_request(
+        "GET",
+        (
+            "/api/v2/public-data/market-discovery-packs/"
+            f"{correction['corrected_pack_id']}/download"
+        ),
+        context=context,
+    )
+    assert download_status == 200
+    assert download["content_type"] == "application/zip"
+    assert download["__binary__"] == corrected_pack_path.read_bytes()
+    assert len(client.calls) == calls_after_collection
+
+
+def test_video_metadata_missing_empty_unicode_and_zero_semantics() -> None:
+    base = {
+        "id": VIDEO_ONE,
+        "snippet": {
+            "channelId": CHANNEL_ONE,
+            "title": "Metadata semantics",
+            "publishedAt": "2026-01-01T00:00:00Z",
+            "description": "Description",
+            "categoryId": "0",
+            "tags": [],
+            "thumbnails": {"high": {"url": "https://example.test/high.jpg"}},
+        },
+        "statistics": {"viewCount": "1", "likeCount": "0", "commentCount": "0"},
+        "contentDetails": {"duration": "PT1M"},
+    }
+    _, empty_row, _ = _video_observation(base, CHANNEL_ONE, NOW.isoformat())
+    assert empty_row["category_id"] == "0"
+    assert empty_row["category_state"] == "PRESENT"
+    assert empty_row["tags_json"] == "[]"
+    assert empty_row["tags_state"] == "PRESENT"
+    assert empty_row["tag_count"] == 0
+    assert json.loads(empty_row["thumbnail_urls_json"]) == {
+        "high": "https://example.test/high.jpg"
+    }
+
+    omitted = json.loads(json.dumps(base, ensure_ascii=False))
+    del omitted["snippet"]["tags"]
+    del omitted["snippet"]["categoryId"]
+    _, omitted_row, _ = _video_observation(omitted, CHANNEL_ONE, NOW.isoformat())
+    assert omitted_row["category_id"] == ""
+    assert omitted_row["category_state"] == "NOT_RETURNED"
+    assert omitted_row["tags_json"] == ""
+    assert omitted_row["tags_state"] == "NOT_RETURNED"
+    assert omitted_row["tag_count"] == ""
+
+    unicode_item = json.loads(json.dumps(base, ensure_ascii=False))
+    unicode_item["snippet"]["tags"] = ["첫 번째", "lịch sử", "café"]
+    _, unicode_row, _ = _video_observation(
+        unicode_item, CHANNEL_ONE, NOW.isoformat()
+    )
+    assert json.loads(unicode_row["tags_json"]) == ["첫 번째", "lịch sử", "café"]
+    assert "API không trả về" in MARKET_DISCOVERY_PAGE
 
 
 def test_optional_threshold_missing_is_not_zero_and_ui_owner_copy() -> None:

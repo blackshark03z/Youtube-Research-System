@@ -59,7 +59,21 @@ The immutable Market Discovery workspace is
 `research_workspace:18b976dee1f72f9780b1` with pack SHA-256
 `8b92b7c84efa85de17afa6494bdde36be2c07f643e1201d01f54099ea42b9558`.
 
-The dataset remains public observation only. The accepted live dataset does
-not retain video category or tag fields, and Google Trends remains
+The original dataset remains immutable. A local-evidence correction with reason
+`MARKET_DISCOVERY_VIDEO_METADATA_RETENTION_FIX` published corrected dataset
+`public_dataset:66e1ea9567862b1ecb1e`, corrected Pack
+`market_discovery_pack:abcd87ef44addfab023d`, and corrected workspace revision
+`research_workspace:4a2a751c795d19fd6657`. It made no additional provider
+request.
+
+The corrected dataset retains `categoryId` for 125 of 125 videos. It retains
+the complete ordered Unicode tag list for the 103 videos where the API returned
+tags, totaling 1,488 tags. For the other 22 videos, `tags_state` is
+`NOT_RETURNED`; this is not represented as an empty list or zero. Category
+titles remain blank unless an accepted local mapping resolves them
+deterministically. The original dataset, Pack, workspace, plan revisions,
+snapshot, decisions, timestamps, and provider/quota audit remain unchanged.
+
+The dataset remains public observation only, and Google Trends remains
 `Google Trends CSV thủ công: Chưa được nhập.` No factual script or niche
 recommendation should be produced from this run without independent sources.

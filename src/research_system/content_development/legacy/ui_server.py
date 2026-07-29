@@ -1279,7 +1279,27 @@ def dispatch_v2_request(method: str, path: str, payload: dict | None = None, *, 
                                 return 201, {"pack": market.create_pack(plan_id)}
                             if action == "workspace":
                                 return 201, market.create_workspace(plan_id)
+                            if action == "metadata-correction":
+                                return 201, {
+                                    "correction": market.correct_video_metadata_retention(
+                                        plan_id
+                                    )
+                                }
                     raise _v2_error("NOT_FOUND", "Market Discovery route was not found.", 404)
+                if (
+                    len(parts) == 6
+                    and parts[:4]
+                    == ["api", "v2", "public-data", "market-discovery-packs"]
+                    and parts[5] == "download"
+                    and method == "GET"
+                ):
+                    market = MarketDiscoveryService(
+                        manager,
+                        ctx["research_modes_manager"],
+                    )
+                    return 200, market.download_pack(
+                        urllib.parse.unquote(parts[4])
+                    )
                 if parts == ["api", "v2", "public-data", "connection"]:
                     if method == "GET":
                         return 200, {"connection": manager.connection_status()}

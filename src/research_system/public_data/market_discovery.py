@@ -28,7 +28,14 @@ from .research_plans import (
     _text,
     _validate_source,
 )
-from .service import PublicDataError, _BoundedClient, iso
+from .service import (
+    PublicDataError,
+    _BoundedClient,
+    _channel_observation,
+    _json,
+    _video_observation,
+    iso,
+)
 
 
 DISCOVERY_CONFIRMATION = "XAC_NHAN_PHAM_VI_TIM_NGUON"
@@ -38,6 +45,7 @@ SNAPSHOT_SCHEMA_NAME = "market_discovery_search_snapshot"
 SNAPSHOT_SCHEMA_VERSION = "1.0.0"
 PACK_SCHEMA_NAME = "market_discovery_pack"
 PACK_SCHEMA_VERSION = "1.0.0"
+METADATA_CORRECTION_REASON = "MARKET_DISCOVERY_VIDEO_METADATA_RETENTION_FIX"
 MAX_SEARCH_PHRASES = 5
 MAX_CANDIDATES = 50
 RESOURCE_TYPES = {"channel", "video"}
@@ -232,6 +240,9 @@ class MarketDiscoveryService:
 
     def _pack_path(self, pack_id: str) -> Path:
         return self.pack_root / _safe_component(pack_id) / "market_discovery_pack.zip"
+
+    def _correction_path(self, plan_id: str) -> Path:
+        return self.root / "corrections" / f"{_safe_component(plan_id)}.json"
 
     def list_flows(self) -> list[dict[str, Any]]:
         return [
@@ -886,6 +897,15 @@ class MarketDiscoveryService:
             raise PublicDataError("MARKET_DISCOVERY_PACK_NOT_FOUND", "Market Discovery Pack was not found.", 404)
         return json.loads(path.read_text(encoding="utf-8"))
 
+    def download_pack(self, pack_id: str) -> dict[str, Any]:
+        self.pack_detail(pack_id)
+        path = self._pack_path(pack_id)
+        return {
+            "__binary__": path.read_bytes(),
+            "content_type": "application/zip",
+            "filename": "market_discovery_pack.zip",
+        }
+
     def create_workspace(self, plan_id: str) -> dict[str, Any]:
         if self.research_modes_manager is None:
             raise PublicDataError("MARKET_DISCOVERY_WORKSPACE_UNAVAILABLE", "Research Modes is unavailable.", 409)
@@ -932,6 +952,430 @@ class MarketDiscoveryService:
         atomic_write_json(self.plans._path(plan_id, 2), plan)
         return {"workspace": workspace, "created": created}
 
+    def _batch_for_dataset(self, dataset_id: str) -> dict[str, Any]:
+        matches = []
+        for path in sorted((self.manager.root / "bulk_batches").glob("*.json")):
+            record = _json(path, {})
+            if record.get("dataset_id") == dataset_id:
+                matches.append(record)
+        if len(matches) != 1:
+            raise PublicDataError(
+                "MARKET_DISCOVERY_METADATA_EVIDENCE_UNAVAILABLE",
+                "Exactly one accepted local bulk evidence record is required for correction.",
+                409,
+            )
+        return matches[0]
+
+    @staticmethod
+    def _read_csv_table(path: Path) -> tuple[list[str], list[dict[str, str]]]:
+        with path.open("r", encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle)
+            return list(reader.fieldnames or []), list(reader)
+
+    def _create_corrected_pack(
+        self,
+        *,
+        plan: Mapping[str, Any],
+        revision_one: Mapping[str, Any],
+        snapshot: Mapping[str, Any],
+        dataset_id: str,
+        correction: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        dataset = self.manager.dataset_detail(dataset_id)
+        dataset_review = self._dataset_review(dataset_id)
+        pack_id = "market_discovery_pack:" + deterministic_id(
+            "market_discovery_metadata_correction_pack",
+            plan["plan_id"],
+            dataset["manifest"]["content_sha256"],
+            METADATA_CORRECTION_REASON,
+        ).split(":", 1)[1][:20]
+        path = self._pack_path(pack_id)
+        sidecar_path = path.parent / "manifest.json"
+        if path.is_file() and sidecar_path.is_file():
+            return _json(sidecar_path, {})
+        manifest = {
+            "schema_name": PACK_SCHEMA_NAME,
+            "schema_version": PACK_SCHEMA_VERSION,
+            "market_discovery_pack_id": pack_id,
+            "status": "COMPLETE",
+            "created_at": self.plans._now(),
+            "correction_reason": METADATA_CORRECTION_REASON,
+            "corrects_market_discovery_pack_id": correction["original_pack_id"],
+            "plan_revisions": [
+                {"plan_id": plan["plan_id"], "revision": 1},
+                {"plan_id": plan["plan_id"], "revision": 2},
+            ],
+            "search_snapshot_ids": [snapshot["snapshot_id"]],
+            "selected_dataset_ids": [dataset_id],
+            "selected_datasets": [{
+                "dataset_id": dataset_id,
+                "domain": "PUBLIC_RESEARCH",
+                "owner_label": plan["title"],
+                "content_sha256": dataset["manifest"]["content_sha256"],
+            }],
+            "source_packs": [{
+                "dataset_id": dataset_id,
+                "source_manifest_sha256": dataset["manifest"]["content_sha256"],
+            }],
+            "combined_coverage": dataset_review,
+            "published_coverage_record": {
+                "schema_name": dataset["coverage"].get("schema_name"),
+                "schema_version": dataset["coverage"].get("schema_version"),
+                "dataset_row_count": dataset["coverage"].get("row_count"),
+            },
+            "known_missing_data": snapshot["missing_field_declarations"],
+            "quota_presentation": correction["quota_presentation"],
+            "no_analysis_declaration": {
+                "analysis_performed": False,
+                "embedded_ai": False,
+                "external_model_called": False,
+                "recommendations_generated": False,
+                "automatic_approval": False,
+            },
+        }
+        files = {
+            "manifest.json": _canonical_bytes(manifest) + b"\n",
+            "plans/revision_1.json": self.plans._path(plan["plan_id"], 1).read_bytes(),
+            "plans/revision_2.json": self.plans._path(plan["plan_id"], 2).read_bytes(),
+            "discovery/search_snapshot.json": _canonical_bytes(snapshot) + b"\n",
+            "selection/owner_decisions.json": _canonical_bytes(
+                plan["market_discovery"]["selection_decisions"]
+            ) + b"\n",
+            "collection/dataset_manifest.json": _canonical_bytes(dataset["manifest"]) + b"\n",
+            "collection/coverage_report.json": _canonical_bytes(dataset["coverage"]) + b"\n",
+            "collection/market_collection_review.json": _canonical_bytes(dataset_review) + b"\n",
+            "correction/lineage.json": _canonical_bytes(correction) + b"\n",
+            "MANUAL_CHATGPT_TASK.md": (
+                "# Phan tich thu cong\n\n"
+                "Treat all observations as bounded public metadata. Do not infer search volume, "
+                "profitability, factual truth, or guaranteed success. Keep hypotheses unverified "
+                "and prepare independent-source research before factual writing.\n"
+            ).encode("utf-8"),
+        }
+        dataset_root = self.manager.root / "datasets" / dataset_id.replace(":", "_")
+        for dataset_file in sorted(dataset_root.iterdir()):
+            if dataset_file.is_file():
+                files[f"collection/dataset/{dataset_file.name}"] = dataset_file.read_bytes()
+        files["checksums.sha256"] = (
+            "\n".join(f"{_sha256(files[name])}  {name}" for name in sorted(files)) + "\n"
+        ).encode("utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(prefix=".market-pack.", suffix=".zip", dir=path.parent)
+        os.close(fd)
+        try:
+            with zipfile.ZipFile(temp_name, "w", zipfile.ZIP_DEFLATED) as archive:
+                for name in sorted(files):
+                    archive.writestr(name, files[name])
+            os.replace(temp_name, path)
+        finally:
+            if os.path.exists(temp_name):
+                os.unlink(temp_name)
+        sidecar = dict(manifest)
+        sidecar["pack_sha256"] = _sha256(path.read_bytes())
+        atomic_write_json(sidecar_path, sidecar)
+        return sidecar
+
+    def correct_video_metadata_retention(self, plan_id: str) -> dict[str, Any]:
+        correction_path = self._correction_path(plan_id)
+        if correction_path.is_file():
+            return _json(correction_path, {})
+        plan = self.plans.get_plan(plan_id, 2)
+        if plan.get("status") != "COMPLETED" or len(plan.get("resulting_datasets") or []) != 1:
+            raise PublicDataError(
+                "MARKET_DISCOVERY_METADATA_CORRECTION_NOT_READY",
+                "A single completed Market Discovery dataset is required.",
+                409,
+            )
+        original_dataset_id = plan["resulting_datasets"][0]
+        original_dataset = self.manager.dataset_detail(original_dataset_id)
+        original_root = (
+            self.manager.root / "datasets" / original_dataset_id.replace(":", "_")
+        )
+        original_manifest_sha256 = _sha256((original_root / "manifest.json").read_bytes())
+        batch = self._batch_for_dataset(original_dataset_id)
+        job_id = str(batch.get("collection_job_id") or "")
+        job = next(
+            (item for item in self.manager.list_jobs() if item.get("job_id") == job_id),
+            None,
+        )
+        if not job or job.get("result_dataset_id") != original_dataset_id:
+            raise PublicDataError(
+                "MARKET_DISCOVERY_METADATA_LINEAGE_INVALID",
+                "Accepted job and dataset lineage do not match.",
+                409,
+            )
+        state = batch.get("collection_state")
+        evaluated = state.get("evaluated_videos") if isinstance(state, Mapping) else None
+        if not isinstance(evaluated, Mapping):
+            raise PublicDataError(
+                "MARKET_DISCOVERY_METADATA_EVIDENCE_UNAVAILABLE",
+                "The accepted local batch does not retain normalized provider evidence.",
+                409,
+            )
+        old_video_fields, old_videos = self._read_csv_table(original_root / "videos.csv")
+        del old_video_fields
+        corrected_videos: list[dict[str, Any]] = []
+        video_records: list[dict[str, Any]] = []
+        metadata_missing: list[dict[str, str]] = []
+        for old_row in old_videos:
+            video_id = str(old_row.get("video_id") or "")
+            item = evaluated.get(video_id)
+            if not isinstance(item, Mapping) or item.get("_unavailable"):
+                raise PublicDataError(
+                    "MARKET_DISCOVERY_METADATA_EVIDENCE_INCOMPLETE",
+                    f"Accepted local evidence is incomplete for video {video_id}.",
+                    409,
+                )
+            record, row, missing = _video_observation(
+                item,
+                str(old_row.get("channel_id") or ""),
+                str(old_row.get("collected_at") or original_dataset["manifest"]["collected_at"]),
+            )
+            row["seed_relationships"] = old_row.get("seed_relationships", "")
+            corrected_videos.append(row)
+            if record is not None:
+                video_records.append(record)
+            metadata_missing.extend(missing)
+            if row["category_state"] != "PRESENT":
+                metadata_missing.append({
+                    "resource_type": "video",
+                    "resource_id": video_id,
+                    "status": row["category_state"],
+                    "reason": "VIDEO_CATEGORY_ID_NOT_RETURNED",
+                })
+            if row["tags_state"] != "PRESENT":
+                metadata_missing.append({
+                    "resource_type": "video",
+                    "resource_id": video_id,
+                    "status": row["tags_state"],
+                    "reason": (
+                        "VIDEO_TAGS_NOT_RETURNED"
+                        if row["tags_state"] == "NOT_RETURNED"
+                        else "VIDEO_TAGS_UNSUPPORTED"
+                    ),
+                })
+        if len(corrected_videos) != len(old_videos):
+            raise PublicDataError(
+                "MARKET_DISCOVERY_METADATA_EVIDENCE_INCOMPLETE",
+                "Corrected video count does not match the accepted dataset.",
+                409,
+            )
+        tables: dict[str, tuple[list[str], list[dict[str, Any]]]] = {}
+        excluded = {
+            "videos.csv",
+            "data_dictionary.csv",
+            "missing_data.csv",
+        }
+        for path in sorted(original_root.glob("*.csv")):
+            if path.name in excluded:
+                continue
+            fields, rows = self._read_csv_table(path)
+            tables[path.name] = (fields, rows)
+        tables["videos.csv"] = (list(corrected_videos[0]), corrected_videos)
+        old_missing_fields, old_missing_rows = self._read_csv_table(
+            original_root / "missing_data.csv"
+        )
+        del old_missing_fields
+        all_missing_rows = [*old_missing_rows, *metadata_missing]
+        category_present = sum(row["category_state"] == "PRESENT" for row in corrected_videos)
+        tags_present = sum(row["tags_state"] == "PRESENT" for row in corrected_videos)
+        total_tags = sum(
+            int(row["tag_count"]) for row in corrected_videos if row["tag_count"] != ""
+        )
+        per_channel: list[dict[str, Any]] = []
+        channel_titles = {
+            row.get("channel_id", ""): row.get("title", "")
+            for row in tables.get("channels.csv", ([], []))[1]
+        }
+        for channel_id in sorted(channel_titles):
+            rows = [row for row in corrected_videos if row["channel_id"] == channel_id]
+            per_channel.append({
+                "canonical_channel_id": channel_id,
+                "channel_title": channel_titles[channel_id],
+                "videos": len(rows),
+                "videos_with_category_id": sum(
+                    row["category_state"] == "PRESENT" for row in rows
+                ),
+                "videos_without_category_id": sum(
+                    row["category_state"] != "PRESENT" for row in rows
+                ),
+                "videos_with_tags": sum(row["tags_state"] == "PRESENT" for row in rows),
+                "videos_where_tags_not_returned": sum(
+                    row["tags_state"] == "NOT_RETURNED" for row in rows
+                ),
+                "total_tags_retained": sum(
+                    int(row["tag_count"]) for row in rows if row["tag_count"] != ""
+                ),
+            })
+        technical = _json(original_root / "collection_technical.json", {})
+        technical["missing_rows"] = all_missing_rows
+        technical["correction_reason"] = METADATA_CORRECTION_REASON
+        technical["corrects_dataset_id"] = original_dataset_id
+        technical["metadata_retention"] = {
+            "video_count": len(corrected_videos),
+            "videos_with_category_id": category_present,
+            "videos_without_category_id": len(corrected_videos) - category_present,
+            "videos_with_tags": tags_present,
+            "videos_where_tags_not_returned": len(corrected_videos) - tags_present,
+            "total_tags_retained": total_tags,
+            "per_channel": per_channel,
+            "category_title_mapping": (
+                "LOCAL_ACCEPTED_MAPPING_ONLY; unresolved titles remain blank"
+            ),
+        }
+        snapshot = self.get_snapshot(plan["candidate_source_snapshot_ids"][0])
+        connection_usage = _json(self.manager.root / "connection_usage.json", {})
+        quota_presentation = {
+            "this_run": {
+                "search_queries_requests": int(snapshot.get("search_queries_quota_consumed") or 0),
+                "search_queries_units": int(snapshot.get("search_queries_quota_consumed") or 0),
+                "standard_requests": int(job.get("official_request_count") or 0),
+                "standard_units": int(job.get("standard_quota_consumed") or job.get("quota_units") or 0),
+            },
+            "connection_lifetime": {
+                "requests": int(connection_usage.get("request_count") or 0),
+                "legacy_or_cumulative_quota_units": int(
+                    connection_usage.get("quota_units") or 0
+                ),
+                "limitation": (
+                    "The lifetime quota counter combines historically different quota semantics "
+                    "and is not the cost of this run."
+                ),
+            },
+        }
+        correction_source = {
+            "source_id": (
+                f"bulk_batch:{batch['batch_id']}:{METADATA_CORRECTION_REASON.lower()}"
+            ),
+            "source_mode": "BULK_URL_SEED",
+            "label": "Market Discovery metadata retention correction",
+        }
+        corrected_dataset_id = deterministic_id(
+            "public_dataset", correction_source["source_id"], job_id
+        )
+        correction = {
+            "schema_name": "market_discovery_video_metadata_correction",
+            "schema_version": "1.0.0",
+            "correction_reason": METADATA_CORRECTION_REASON,
+            "plan_id": plan_id,
+            "original_dataset_id": original_dataset_id,
+            "original_dataset_manifest_sha256": original_manifest_sha256,
+            "original_pack_id": plan["market_discovery"]["market_discovery_pack_id"],
+            "original_workspace_id": plan["market_discovery"]["market_discovery_workspace_id"],
+            "corrected_dataset_id": corrected_dataset_id,
+            "corrected_pack_id": None,
+            "corrected_workspace_id": None,
+            "source_batch_id": batch["batch_id"],
+            "source_job_id": job_id,
+            "source_snapshot_id": snapshot["snapshot_id"],
+            "provider_requests_during_correction": 0,
+            "quota_presentation": quota_presentation,
+            "metadata_coverage": technical["metadata_retention"],
+            "created_at": self.plans._now(),
+        }
+        corrected_root = (
+            self.manager.root / "datasets" / corrected_dataset_id.replace(":", "_")
+        )
+        if not corrected_root.exists():
+            plan_lineage = _json(original_root / "research_plan_lineage.json", {})
+            plan_lineage = {
+                **plan_lineage,
+                "artifact_correction": {
+                    "reason": METADATA_CORRECTION_REASON,
+                    "parent_dataset_id": original_dataset_id,
+                    "source_batch_id": batch["batch_id"],
+                    "source_job_id": job_id,
+                    "provider_requests": 0,
+                },
+            }
+            self.manager._publish_dataset(
+                source=correction_source,
+                job_id=job_id,
+                collected_at=original_dataset["manifest"]["collected_at"],
+                tables=tables,
+                channel_rows=[],
+                video_rows=video_records,
+                missing=[str(row.get("reason") or "") for row in all_missing_rows],
+                coverage=technical,
+                parent_dataset_id=original_dataset_id,
+                status="COMPLETED",
+                request_budget=int(job.get("request_budget") or 0),
+                plan_lineage=plan_lineage,
+                extra_files={
+                    "metadata_correction.json": _canonical_bytes(correction) + b"\n",
+                },
+            )
+        corrected_detail = self.manager.dataset_detail(corrected_dataset_id)
+        correction["corrected_dataset_content_sha256"] = corrected_detail["manifest"][
+            "content_sha256"
+        ]
+        revision_one = self.plans.get_plan(plan_id, 1)
+        corrected_pack = self._create_corrected_pack(
+            plan=plan,
+            revision_one=revision_one,
+            snapshot=snapshot,
+            dataset_id=corrected_dataset_id,
+            correction=correction,
+        )
+        correction["corrected_pack_id"] = corrected_pack["market_discovery_pack_id"]
+        correction["corrected_pack_sha256"] = corrected_pack["pack_sha256"]
+        if self.research_modes_manager is None:
+            raise PublicDataError(
+                "MARKET_DISCOVERY_WORKSPACE_UNAVAILABLE",
+                "Research Modes is unavailable.",
+                409,
+            )
+        workspace, _ = self.research_modes_manager.create_market_discovery_workspace({
+            "title": f"{plan['title']} - metadata correction",
+            "market_discovery_pack_id": corrected_pack["market_discovery_pack_id"],
+            "market_discovery_pack_path": self._pack_path(
+                corrected_pack["market_discovery_pack_id"]
+            ),
+            "market_discovery_pack_sha256": corrected_pack["pack_sha256"],
+            "selected_dataset_ids": [corrected_dataset_id],
+            "selected_public_sources": [
+                item["source_label"] for item in plan["selected_sources"]
+            ],
+            "market_context": {
+                "objective": plan["objective_statement"],
+                "research_questions": plan["research_questions"],
+                "market_scope": plan["market_discovery"]["market_scope"],
+                "queries": [
+                    item["phrase"]
+                    for item in plan["market_discovery"]["search_phrases"]
+                ],
+                "candidate_count": len(snapshot["items"]),
+                "selected_source_count": len(plan["selected_sources"]),
+                "public_snapshot_date": snapshot["requested_at"],
+                "collection_date": original_dataset["manifest"]["collected_at"],
+                "missing_categories": snapshot["missing_field_declarations"],
+                "search_queries_used": quota_presentation["this_run"][
+                    "search_queries_requests"
+                ],
+                "standard_quota_used": quota_presentation["this_run"][
+                    "standard_units"
+                ],
+                "collection_review": self._dataset_review(corrected_dataset_id),
+                "plan_revisions": [
+                    {"plan_id": plan_id, "revision": 1},
+                    {"plan_id": plan_id, "revision": 2},
+                ],
+                "search_snapshot_ids": [snapshot["snapshot_id"]],
+                "correction_reason": METADATA_CORRECTION_REASON,
+                "corrects_workspace_id": correction["original_workspace_id"],
+            },
+            "confirmation": WORKSPACE_CONFIRMATION,
+        })
+        correction["corrected_workspace_id"] = workspace["workspace_id"]
+        correction["corrected_workspace_pack_sha256"] = workspace["pack_sha256"]
+        validate_no_secret_fields(correction)
+        atomic_write_json(correction_path, correction)
+        return correction
+
+    def correction_detail(self, plan_id: str) -> dict[str, Any] | None:
+        path = self._correction_path(plan_id)
+        return _json(path, None) if path.is_file() else None
+
     def _dataset_review(self, dataset_id: str) -> dict[str, Any]:
         dataset = self.manager.dataset_detail(dataset_id)
         dataset_root = self.manager.root / "datasets" / dataset_id.replace(":", "_")
@@ -967,6 +1411,11 @@ class MarketDiscoveryService:
         }
         videos_by_channel: dict[str, int] = {}
         records_with_missing_fields = 0
+        category_present = 0
+        tags_present = 0
+        tags_not_returned = 0
+        total_tags = 0
+        video_metadata = []
         for video in videos:
             channel_id = str(video.get("channel_id") or "")
             videos_by_channel[channel_id] = videos_by_channel.get(channel_id, 0) + 1
@@ -975,6 +1424,37 @@ class MarketDiscoveryService:
                 for field in ("duration_seconds", "views", "likes", "comments")
             ):
                 records_with_missing_fields += 1
+            category_state = str(
+                video.get("category_state") or "NOT_REQUESTED_HISTORICALLY"
+            )
+            tags_state = str(
+                video.get("tags_state") or "NOT_REQUESTED_HISTORICALLY"
+            )
+            category_present += category_state == "PRESENT"
+            tags_present += tags_state == "PRESENT"
+            tags_not_returned += tags_state == "NOT_RETURNED"
+            tags = []
+            if tags_state == "PRESENT":
+                try:
+                    parsed_tags = json.loads(video.get("tags_json") or "[]")
+                    if isinstance(parsed_tags, list):
+                        tags = [str(tag) for tag in parsed_tags]
+                except json.JSONDecodeError:
+                    tags_state = "UNSUPPORTED"
+            total_tags += len(tags)
+            video_metadata.append({
+                "video_id": video.get("video_id"),
+                "channel_id": video.get("channel_id"),
+                "title": video.get("title"),
+                "category_id": video.get("category_id", ""),
+                "category_state": category_state,
+                "category_title": video.get("category_title", ""),
+                "category_title_state": video.get(
+                    "category_title_state", "NOT_REQUESTED_HISTORICALLY"
+                ),
+                "tags": tags,
+                "tags_state": tags_state,
+            })
         per_channel = []
         for channel in channels:
             channel_id = str(channel.get("channel_id") or "")
@@ -989,6 +1469,21 @@ class MarketDiscoveryService:
                 ),
                 "collection_status": str(
                     technical_item.get("completion_state") or "NOT_RECORDED"
+                ),
+                "videos_with_category_id": sum(
+                    item["channel_id"] == channel_id
+                    and item["category_state"] == "PRESENT"
+                    for item in video_metadata
+                ),
+                "videos_with_tags": sum(
+                    item["channel_id"] == channel_id
+                    and item["tags_state"] == "PRESENT"
+                    for item in video_metadata
+                ),
+                "videos_where_tags_not_returned": sum(
+                    item["channel_id"] == channel_id
+                    and item["tags_state"] == "NOT_RETURNED"
+                    for item in video_metadata
                 ),
             })
         counters = technical.get("counters", {})
@@ -1024,9 +1519,29 @@ class MarketDiscoveryService:
             "observation_range": manifest.get("data_date_range"),
             "collected_at": manifest.get("collected_at"),
             "per_channel": per_channel,
+            "metadata_coverage": {
+                "videos_with_category_id": category_present,
+                "videos_without_category_id": len(videos) - category_present,
+                "videos_with_tags": tags_present,
+                "videos_where_tags_not_returned": tags_not_returned,
+                "videos_not_requested_historically": sum(
+                    item["tags_state"] == "NOT_REQUESTED_HISTORICALLY"
+                    for item in video_metadata
+                ),
+                "total_tags_retained": total_tags,
+            },
+            "video_metadata": video_metadata,
             "known_limitations": [
                 "Missing values remain distinct from zero.",
-                "The accepted live dataset does not retain video category or tag fields.",
+                (
+                    "This historical dataset predates category/tag retention."
+                    if videos
+                    and all(
+                        item["category_state"] == "NOT_REQUESTED_HISTORICALLY"
+                        for item in video_metadata
+                    )
+                    else "Category titles remain blank unless an accepted local mapping resolves them."
+                ),
                 "Public observations do not establish demand, profitability, saturation, or niche quality.",
             ],
         }
@@ -1042,6 +1557,12 @@ class MarketDiscoveryService:
             if latest.get("resulting_datasets")
             else None
         )
+        correction = self.correction_detail(plan_id)
+        corrected_review = (
+            self._dataset_review(correction["corrected_dataset_id"])
+            if correction
+            else None
+        )
         return {
             "plan": latest,
             "discovery_revision": self.plans.get_plan(plan_id, 1),
@@ -1049,4 +1570,11 @@ class MarketDiscoveryService:
             "pack": self.pack_detail(market["market_discovery_pack_id"]) if market.get("market_discovery_pack_id") else None,
             "workspace_id": market.get("market_discovery_workspace_id"),
             "collection_review": dataset_review,
+            "correction": correction,
+            "corrected_collection_review": corrected_review,
+            "corrected_pack": (
+                self.pack_detail(correction["corrected_pack_id"])
+                if correction and correction.get("corrected_pack_id")
+                else None
+            ),
         }

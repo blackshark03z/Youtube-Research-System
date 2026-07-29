@@ -37,6 +37,14 @@ PUBLIC_SOURCE_MODES = {"CHANNEL", "MARKET_QUERY"}
 CHANNEL_ID_RE = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
 HANDLE_RE = re.compile(r"^[A-Za-z0-9._-]{1,30}$")
 PUBLIC_API = "YOUTUBE_DATA_API"
+VIDEO_METADATA_STATES = {
+    "PRESENT",
+    "NOT_RETURNED",
+    "NOT_REQUESTED_HISTORICALLY",
+    "UNSUPPORTED",
+    "UNAVAILABLE",
+}
+LOCAL_VIDEO_CATEGORY_TITLES: dict[str, str] = {}
 NON_ASCII_SOURCE_DISPLAY_CORRECTIONS = {
     "UCXwOVioPSL6T3mBvcGFuOYg": "경제초고수",
 }
@@ -144,16 +152,62 @@ def _video_observation(
     except ValueError:
         duration_seconds = None
     thumbnail_url = str((snippet.get("thumbnails") or {}).get("default", {}).get("url") or "")
+    description = str(snippet.get("description") or "")
+    thumbnail_values = snippet.get("thumbnails")
+    thumbnail_urls = {
+        str(name): str(value.get("url"))
+        for name, value in (
+            thumbnail_values.items()
+            if isinstance(thumbnail_values, Mapping)
+            else []
+        )
+        if isinstance(value, Mapping) and value.get("url") is not None
+    }
+    category_returned = "categoryId" in snippet
+    category_id = (
+        str(snippet.get("categoryId"))
+        if category_returned and snippet.get("categoryId") is not None
+        else ""
+    )
+    category_state = "PRESENT" if category_returned else "NOT_RETURNED"
+    category_title = LOCAL_VIDEO_CATEGORY_TITLES.get(category_id, "")
+    category_title_state = "PRESENT" if category_title else "UNSUPPORTED"
+    tags_returned = "tags" in snippet
+    tags_value = snippet.get("tags")
+    if not tags_returned:
+        tags: list[str] | None = None
+        tags_state = "NOT_RETURNED"
+    elif isinstance(tags_value, list) and all(isinstance(tag, str) for tag in tags_value):
+        tags = list(tags_value)
+        tags_state = "PRESENT"
+    else:
+        tags = None
+        tags_state = "UNSUPPORTED"
     csv_row = {
         "video_id": video_id,
         "channel_id": channel_id,
         "title": title,
+        "description": description,
         "published_at": published_at,
         "duration_seconds": duration_seconds,
         "views": views,
         "likes": _public_stat(statistics, "likeCount"),
         "comments": _public_stat(statistics, "commentCount"),
         "thumbnail_url": thumbnail_url,
+        "thumbnail_urls_json": json.dumps(
+            thumbnail_urls, ensure_ascii=False, separators=(",", ":")
+        ),
+        "category_id": category_id,
+        "category_state": category_state,
+        "category_title": category_title,
+        "category_title_state": category_title_state,
+        "tags_json": (
+            json.dumps(tags, ensure_ascii=False, separators=(",", ":"))
+            if tags is not None
+            else ""
+        ),
+        "tags_state": tags_state,
+        "tag_count": len(tags) if tags is not None else "",
         "collected_at": collected_at,
         "source_api": PUBLIC_API,
     }
@@ -195,9 +249,16 @@ def _video_observation(
         "thumbnail_reference": deterministic_id("public_thumbnail_metadata", video_id),
         "collected_at": collected_at,
         "raw_fields": {
-            "description": str(snippet.get("description") or ""),
+            "description": description,
             "thumbnail_url": thumbnail_url,
+            "thumbnail_urls": thumbnail_urls,
             "duration": duration_raw,
+            "category_id": category_id,
+            "category_state": category_state,
+            "category_title": category_title,
+            "category_title_state": category_title_state,
+            "tags": tags,
+            "tags_state": tags_state,
         },
         "human_annotations": {},
         "ai_annotations": {},
@@ -207,7 +268,7 @@ def _video_observation(
             "observed_at": collected_at,
         }],
     }
-    return record, csv_row, []
+    return record, csv_row, missing
 
 
 def _channel_observation(item: Mapping[str, Any], source_id: str, collected_at: str) -> tuple[dict[str, Any] | None, dict[str, Any], list[dict[str, str]]]:
@@ -1021,7 +1082,7 @@ class PublicDataManager:
             validate_instance(registry, "competitor_video_record", row)
         self.contracts.validate("dataset_manifest", manifest)
 
-    def _publish_dataset(self, *, source: dict[str, Any], job_id: str, collected_at: str, tables: dict[str, tuple[Sequence[str], Sequence[Mapping[str, Any]]]], channel_rows: list[dict[str, Any]], video_rows: list[dict[str, Any]], missing: list[str], coverage: dict[str, Any], parent_dataset_id: str | None, status: str, request_budget: int, plan_lineage: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _publish_dataset(self, *, source: dict[str, Any], job_id: str, collected_at: str, tables: dict[str, tuple[Sequence[str], Sequence[Mapping[str, Any]]]], channel_rows: list[dict[str, Any]], video_rows: list[dict[str, Any]], missing: list[str], coverage: dict[str, Any], parent_dataset_id: str | None, status: str, request_budget: int, plan_lineage: dict[str, Any] | None = None, extra_files: Mapping[str, bytes] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
         dataset_id = deterministic_id("public_dataset", source["source_id"], job_id)
         target = self.root / "datasets" / dataset_id.replace(":", "_")
         if target.exists():
@@ -1029,6 +1090,17 @@ class PublicDataManager:
         created = collected_at
         validate_external_video_id_tables(tables, coverage)
         files: dict[str, bytes] = {name: _csv_bytes(fields, rows) for name, (fields, rows) in tables.items()}
+        for name, content in (extra_files or {}).items():
+            normalized_name = str(name).replace("\\", "/")
+            if (
+                not normalized_name
+                or normalized_name.startswith("/")
+                or ".." in normalized_name.split("/")
+                or ":" in normalized_name.split("/", 1)[0]
+                or normalized_name in files
+            ):
+                raise ValueError("Dataset extra-file path is not portable or is duplicated")
+            files[normalized_name] = bytes(content)
         rows_by_table = {name: list(rows) for name, (_, rows) in tables.items()}
         dates = sorted({str(row.get("published_at"))[:10] for rows in rows_by_table.values() for row in rows if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", str(row.get("published_at") or ""))})
         snapshot_date = collected_at[:10]
